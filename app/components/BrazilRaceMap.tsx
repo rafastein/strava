@@ -7,6 +7,7 @@ import {
   Geographies,
   Geography,
 } from "@vnedyalk0v/react19-simple-maps";
+import { geoMercator } from "d3-geo";
 import { feature } from "topojson-client";
 
 type Props = {
@@ -14,7 +15,7 @@ type Props = {
 };
 
 const geoUrl = "/maps/brazil-states.geojson";
-const MAP_CENTER = [-53.4, -16.2] as any;
+const MAP_SIZE = 540;
 
 const EMPTY_FILL = "#16181d";
 const MAP_STROKE = "#2b313d";
@@ -121,6 +122,21 @@ export default function BrazilRaceMap({ counts }: Props) {
     };
   }, []);
 
+  // Projeção ajustada aos estados: o país ocupa o quadro inteiro, com uma margem pequena.
+  const projection = useMemo(
+    () =>
+      geographyData
+        ? geoMercator().fitExtent(
+            [
+              [12, 12],
+              [MAP_SIZE - 12, MAP_SIZE - 12],
+            ],
+            geographyData,
+          )
+        : null,
+    [geographyData],
+  );
+
   return (
     <div className="ui-card ui-card--pad">
       <h2 className="ui-h2">Mapa do Brasil</h2>
@@ -144,13 +160,9 @@ export default function BrazilRaceMap({ counts }: Props) {
             </div>
           ) : (
             <ComposableMap
-              projection="geoMercator"
-              projectionConfig={{
-                scale: 700,
-                center: MAP_CENTER,
-              }}
-              width={540}
-              height={540}
+              projection={projection as any}
+              width={MAP_SIZE}
+              height={MAP_SIZE}
               style={{
                 width: "100%",
                 height: "auto",
