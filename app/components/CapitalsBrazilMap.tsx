@@ -7,6 +7,7 @@ import {
   Geographies,
   Geography,
 } from "@vnedyalk0v/react19-simple-maps";
+import { geoMercator } from "d3-geo";
 import { feature } from "topojson-client";
 
 type CapitalStatus = "completed" | "next" | "locked";
@@ -28,7 +29,7 @@ type Props = {
 };
 
 const geoUrl = "/maps/brazil-states.geojson";
-const MAP_CENTER = [-53.4, -16.2] as any;
+const MAP_SIZE = 540;
 const MAP_STROKE = "#2b313d";
 const EMPTY_FILL = "#16181d";
 
@@ -185,17 +186,50 @@ export default function CapitalsBrazilMap({ items }: Props) {
     };
   }, []);
 
+  // Projeção ajustada aos estados: o país ocupa o quadro inteiro.
+  const projection = useMemo(
+    () =>
+      geographyData
+        ? geoMercator().fitExtent(
+            [
+              [12, 12],
+              [MAP_SIZE - 12, MAP_SIZE - 12],
+            ],
+            geographyData,
+          )
+        : null,
+    [geographyData],
+  );
+
   return (
     <div className="ba-card capitals-brazil-map-card" style={{ padding: "1.25rem" }}>
       <style
         dangerouslySetInnerHTML={{
           __html: `
+            /* O cartão decide pelo próprio tamanho, não pelo da tela: no computador ele fica
+               numa coluna estreita, e lado a lado o mapa sobrava com uns 140 px. */
+            .capitals-brazil-map-card {
+              container-type: inline-size;
+            }
+
             .capitals-brazil-map-grid {
               display: grid;
-              grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr);
+              grid-template-columns: 1fr;
               gap: 1rem;
               align-items: stretch;
               margin-top: 1rem;
+            }
+
+            @container (min-width: 820px) {
+              .capitals-brazil-map-grid {
+                grid-template-columns: minmax(0, 1.4fr) minmax(260px, 0.6fr);
+              }
+            }
+
+            @container (min-width: 460px) and (max-width: 819px) {
+              .capitals-brazil-map-side {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+              }
             }
 
             .capitals-brazil-map-frame {
@@ -205,7 +239,6 @@ export default function CapitalsBrazilMap({ items }: Props) {
               border: 1px solid rgba(255,255,255,0.10);
               background: #0f1115;
               padding: .25rem;
-              min-height: 420px;
               display: flex;
               align-items: center;
               justify-content: center;
@@ -310,23 +343,9 @@ export default function CapitalsBrazilMap({ items }: Props) {
               transform: scale(1.04);
             }
 
-            @media (max-width: 900px) {
-              .capitals-brazil-map-grid {
-                grid-template-columns: 1fr;
-              }
-
-              .capitals-brazil-map-frame {
-                min-height: 320px;
-              }
-            }
-
             @media (max-width: 520px) {
               .capitals-brazil-map-card {
                 padding: 1rem !important;
-              }
-
-              .capitals-brazil-map-frame {
-                min-height: 270px;
               }
 
               .capitals-brazil-map-photo-image {
@@ -385,16 +404,11 @@ export default function CapitalsBrazilMap({ items }: Props) {
             </div>
           ) : (
             <ComposableMap
-              projection="geoMercator"
-              projectionConfig={{
-                scale: 700,
-                center: MAP_CENTER,
-              }}
-              width={540}
-              height={540}
+              projection={projection as any}
+              width={MAP_SIZE}
+              height={MAP_SIZE}
               style={{
                 width: "100%",
-                maxWidth: 560,
                 height: "auto",
                 background: "#0f1115",
               }}

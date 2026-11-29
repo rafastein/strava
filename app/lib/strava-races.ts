@@ -296,13 +296,31 @@ function cleanCity(value?: string | null) {
   return value.trim();
 }
 
-export function isRaceLikeActivity(activity: StravaRaceActivity) {
+export type CalendarRaceRef = { dateKey: string; distanceKm: number };
+
+/** Corrida do mesmo dia de uma prova cadastrada, com distância até 10% diferente. */
+export function matchesCalendarRace(
+  activity: Pick<StravaRaceActivity, "distance" | "start_date_local">,
+  calendar: CalendarRaceRef[],
+) {
+  const dateKey = activity.start_date_local?.slice(0, 10);
+  const km = safeNumber(activity.distance) / 1000;
+  return calendar.some(
+    (race) => race.dateKey === dateKey && race.distanceKm > 0 && Math.abs(km - race.distanceKm) <= race.distanceKm * 0.1,
+  );
+}
+
+/**
+ * É prova quando o nome começa com "Prova" ou quando bate com uma prova cadastrada em Provas
+ * (assim "Maratón Buenos Aires 42k" entra sem precisar renomear no Strava).
+ */
+export function isRaceLikeActivity(activity: StravaRaceActivity, calendar: CalendarRaceRef[] = []) {
   if (activity.type !== "Run") return false;
 
   const name = activity.name?.trim();
-  if (!name) return false;
+  if (name && /^prova\b/i.test(name)) return true;
 
-  return /^prova\b/i.test(name);
+  return matchesCalendarRace(activity, calendar);
 }
 
 function coordKey(lat: number, lon: number) {
@@ -458,12 +476,16 @@ async function fetchAllStravaActivitiesSince2024(): Promise<StravaRaceActivity[]
 }
 
 export async function getRaceLikeActivitiesFromStrava(): Promise<RaceLikeEntry[]> {
-  const [activities, athlete] = await Promise.all([
+  const [activities, athlete, calendar] = await Promise.all([
     fetchAllStravaActivitiesSince2024(),
     getStravaAthlete(),
+    import("./race-calendar")
+      .then(({ getRaceCalendarData }) => getRaceCalendarData())
+      .then((data) => data.races.map((race) => ({ dateKey: race.dateKey, distanceKm: race.distanceKm })))
+      .catch(() => [] as CalendarRaceRef[]),
   ]);
   const gearNameLookup = buildGearNameLookup(Array.isArray(athlete?.shoes) ? athlete.shoes : []);
-  const filtered = activities.filter(isRaceLikeActivity);
+  const filtered = activities.filter((activity) => isRaceLikeActivity(activity, calendar));
 
   const enriched = await Promise.all(
     filtered.map(async (activity) => {

@@ -85,3 +85,14 @@ test("corridas marcadas \"Prova:\" entram nos resultados, sem o marcador e sem d
   assert.ok(!names.some((n) => /treino|pedal|futura/i.test(n)));
   assert.equal(results.filter((r) => r.activityId === 2).length, 1);
 });
+
+test("provas do mapa: prefixo Prova ou corrida que bate com prova cadastrada", async () => {
+  const { isRaceLikeActivity } = await import("../app/lib/strava-races");
+  const calendar = [{ dateKey: "2026-09-20", distanceKm: 42.2 }];
+  const base = { id: 1, type: "Run", distance: 42709, moving_time: 13479, start_date_local: "2026-09-20T07:03:52Z" };
+  assert.equal(isRaceLikeActivity({ ...base, name: "Maratón Buenos Aires 42k" } as never, calendar), true);
+  assert.equal(isRaceLikeActivity({ ...base, name: "Maratón Buenos Aires 42k" } as never, []), false);
+  assert.equal(isRaceLikeActivity({ ...base, name: "Trote", distance: 8000 } as never, calendar), false);
+  assert.equal(isRaceLikeActivity({ ...base, name: "Prova: Meia", start_date_local: "2026-10-01T07:00:00Z" } as never, []), true);
+  assert.equal(isRaceLikeActivity({ ...base, type: "Ride", name: "Prova: pedal" } as never, calendar), false);
+});
