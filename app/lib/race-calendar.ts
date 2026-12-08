@@ -1,5 +1,6 @@
 import { getRedisClient } from "./redis-client";
 import { getCurrentSeasonYear, getYearFromDateKey } from "./season";
+import { CHICAGO_DISTANCE_KM, CHICAGO_GOAL_PACE_SEC_PER_KM } from "./chicago";
 
 export type RaceObjective = "Treino" | "Simulado" | "Prova" | "Missão";
 
@@ -194,6 +195,10 @@ const FOREIGN_LOCATION_TERMS = [
   "berlim",
   "germany",
   "germania",
+  "chicago",
+  "eua",
+  "estados unidos",
+  "usa",
 ];
 
 export function isBrazilManagedRace(race: Pick<ManagedRace, "location" | "timezoneOffset">) {
@@ -264,6 +269,7 @@ export const DEFAULT_MANAGED_RACES: ManagedRace[] = sanitizeRaces([
   { id: "2026-09-20-buenos-aires", name: "Buenos Aires", dateKey: "2026-09-20", location: "Buenos Aires, Argentina", distanceKm: BUENOS_AIRES_MARATHON_DISTANCE_KM, objective: "Sub-3:45 (5:20/km)", targetPaceSecPerKm: BUENOS_AIRES_GOAL_PACE_SEC_PER_KM, featured: true, fixedStatus: "mission", href: "/buenos-aires", isGoal: true, timeLocal: "06:00:00" },
   { id: "2026-10-18-meia-de-goiania", name: "Meia de Goiânia", dateKey: "2026-10-18", location: "Goiânia", distanceKm: 21.1, objective: "Prova", targetPaceSecPerKm: null, featured: true, badge: "27 Capitais" },
   { id: "2026-11-15-meia-de-curitiba", name: "Meia de Curitiba", dateKey: "2026-11-15", location: "Curitiba", distanceKm: 21.1, objective: "Prova", targetPaceSecPerKm: null, featured: true, badge: "27 Capitais" },
+  { id: "2027-10-10-chicago", name: "Chicago", dateKey: "2027-10-10", location: "Chicago, EUA", distanceKm: CHICAGO_DISTANCE_KM, objective: "Sub-3:30 (4:58/km)", targetPaceSecPerKm: CHICAGO_GOAL_PACE_SEC_PER_KM, featured: true, badge: "Major", fixedStatus: "mission", href: "/chicago", isGoal: true, timeLocal: "07:30:00", timezoneOffset: "-05:00" },
 ]);
 
 export function toDashboardRaces(races: ManagedRace[]): DashboardRace[] {

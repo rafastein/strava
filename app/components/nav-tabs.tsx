@@ -20,7 +20,7 @@ export const NAV_TABS: NavTab[] = [
   {
     href: "/provas",
     label: "Provas",
-    paths: ["/provas", "/meias", "/buenos-aires"],
+    paths: ["/provas", "/meias", "/chicago", "/buenos-aires"],
     icon: (<><path d="M6 21V4" /><path d="M6 5h11l-2 4 2 4H6" /></>),
   },
   {

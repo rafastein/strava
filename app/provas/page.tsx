@@ -219,6 +219,7 @@ export default async function ProvasPage({ searchParams }: PageProps) {
             </div>
             <nav className="ui-card ui-list" aria-label="Análises de provas">
               {[
+                { href: "/chicago", label: "Chicago 2027", description: "A meta: sub-3:30 na primeira Major." },
                 { href: "/meias", label: "Meias maratonas", description: "Splits sobrepostos, prova a prova." },
                 { href: "/buenos-aires", label: "Buenos Aires · histórico", description: "O ciclo e a maratona de 2026." },
               ].map((link) => (

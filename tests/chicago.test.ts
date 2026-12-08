@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  CHICAGO_GOAL_TIME_SEC,
+  buildChicagoPacePlan,
+  compareWithChicagoGoal,
+  formatGap,
+  formatRaceClock,
+  getChicagoCycleStatus,
+} from "../app/lib/chicago";
+import {
+  DEFAULT_MANAGED_RACES,
+  getUpcomingBrazilManagedRaces,
+  isBrazilManagedRace,
+} from "../app/lib/race-calendar";
+
+test("Chicago: fase de base antes do ciclo específico", () => {
+  const status = getChicagoCycleStatus("2026-12-08");
+  assert.ok(status);
+  assert.equal(status.phase, "base");
+  assert.equal(status.daysToRace, 306);
+  assert.equal(status.weeksToRace, 44);
+  assert.equal(status.daysToCycleStart, 181);
+  assert.equal(status.cycleWeek, null);
+  assert.equal(status.cycleProgress, 0);
+});
+
+test("Chicago: semanas do ciclo específico, polimento e dia da prova", () => {
+  assert.equal(getChicagoCycleStatus("2027-06-07")?.phase, "specific");
+  assert.equal(getChicagoCycleStatus("2027-06-07")?.cycleWeek, 1);
+  assert.equal(getChicagoCycleStatus("2027-06-13")?.cycleWeek, 1);
+  assert.equal(getChicagoCycleStatus("2027-06-14")?.cycleWeek, 2);
+  assert.equal(getChicagoCycleStatus("2027-09-20")?.phase, "taper");
+  assert.equal(getChicagoCycleStatus("2027-09-20")?.cycleWeek, 16);
+  const raceDay = getChicagoCycleStatus("2027-10-10");
+  assert.equal(raceDay?.phase, "race-day");
+  assert.equal(raceDay?.cycleWeek, 18);
+  assert.equal(raceDay?.cycleProgress, 1);
+  assert.equal(getChicagoCycleStatus("2027-10-11")?.phase, "done");
+  assert.equal(getChicagoCycleStatus("data ruim"), null);
+});
+
+test("Chicago: passagens a 4:58/km fecham abaixo de 3:30", () => {
+  const plan = buildChicagoPacePlan();
+  assert.deepEqual(plan.map((checkpoint) => checkpoint.label), [
+    "5 km", "10 km", "15 km", "20 km", "Meia", "25 km", "30 km", "35 km", "40 km", "Chegada",
+  ]);
+  assert.equal(formatRaceClock(plan[0].elapsedSec), "24:50");
+  assert.equal(formatRaceClock(plan[4].elapsedSec), "1:44:47");
+  const finish = plan[plan.length - 1];
+  assert.equal(formatRaceClock(finish.elapsedSec), "3:29:34");
+  assert.ok(finish.elapsedSec < CHICAGO_GOAL_TIME_SEC);
+});
+
+test("Chicago: projeção comparada com a meta", () => {
+  const behind = compareWithChicagoGoal(305);
+  assert.ok(behind);
+  assert.equal(behind.onTarget, false);
+  assert.equal(behind.projectedSec, 12869);
+  assert.equal(behind.gapSec, 269);
+  assert.equal(formatGap(behind.gapSec), "4 min 29 s");
+
+  const ahead = compareWithChicagoGoal(295);
+  assert.equal(ahead?.onTarget, true);
+  assert.ok((ahead?.gapSec ?? 0) < 0);
+
+  assert.equal(compareWithChicagoGoal(null), null);
+  assert.equal(compareWithChicagoGoal(0), null);
+});
+
+test("Chicago entra no calendário como prova-alvo fora do Brasil", () => {
+  const chicago = DEFAULT_MANAGED_RACES.find((race) => race.id === "2027-10-10-chicago");
+  assert.ok(chicago);
+  assert.equal(chicago.isGoal, true);
+  assert.equal(chicago.href, "/chicago");
+  assert.equal(isBrazilManagedRace(chicago), false);
+  assert.ok(!getUpcomingBrazilManagedRaces(DEFAULT_MANAGED_RACES, "2026-12-08").some((race) => race.name === "Chicago"));
+});
