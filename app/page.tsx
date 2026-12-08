@@ -168,6 +168,8 @@ export default async function Home() {
     .slice(0, RECENT_ACTIVITIES);
 
   const firstName = athlete?.firstname ?? "Rafael";
+  // Sem token (revogado ou expirado) ou sem resposta do Strava: avisa e oferece reconectar.
+  const stravaProblem = !accessToken ? "disconnected" : !athlete ? "unavailable" : null;
 
   return (
     <div className="ui-page">
@@ -181,6 +183,19 @@ export default async function Home() {
           </div>
           <RevalidateButton variant="icon" label="Atualizar dados do Strava" />
         </header>
+
+        {stravaProblem ? (
+          <section className="ui-card ui-card--pad ui-stack" role="alert" style={{ marginBottom: 16 }}>
+            <h2 className="ui-h">{stravaProblem === "disconnected" ? "Strava desconectado" : "Não consegui ler o Strava agora"}</h2>
+            <p className="ui-muted">
+              {stravaProblem === "disconnected"
+                ? "A autorização expirou ou foi revogada. Reconecte para voltar a ver suas corridas."
+                : "Pode ser instabilidade do Strava. Se continuar, reconecte sua conta."}
+            </p>
+            {/* <a> e não <Link>: é uma rota de servidor que redireciona para o Strava (sem prefetch). */}
+            <a href="/api/auth/strava/login" className="ui-btn">Reconectar Strava</a>
+          </section>
+        ) : null}
 
         <div className="hoje-grid">
           <div className="hoje-col">

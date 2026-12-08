@@ -25,6 +25,7 @@ export default function Error({
           <button type="button" className="ui-btn" style={{ border: 0, cursor: "pointer" }} onClick={() => unstable_retry()}>
             Tentar de novo
           </button>
+          <a href="/api/auth/strava/login" className="ui-btn ui-btn--ghost">Reconectar Strava</a>
           {error.digest ? <p className="ui-muted">Código do erro: {error.digest}</p> : null}
         </section>
       </main>

@@ -33,6 +33,7 @@
     "app/lib/equipment-recommendation.ts",
     "app/lib/equipment-activity-summary.ts",
     "app/lib/planned-workout.ts",
-    "app/lib/mr-runners-forward.ts"
+    "app/lib/mr-runners-forward.ts",
+    "app/lib/strava-owner.ts"
   ]
 }

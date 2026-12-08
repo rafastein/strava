@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { exchangeCodeForToken } from "../../../../lib/strava-auth";
+import { exchangeCodeForToken, StravaAuthError } from "../../../../lib/strava-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -156,10 +156,12 @@ export async function GET(req: NextRequest) {
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : "Erro interno";
+    // Conta que não é a dona do painel: recusada (o acesso dela já foi revogado).
+    const status = err instanceof StravaAuthError && err.status === 403 ? 403 : 500;
 
     return NextResponse.json(
-      { error: "Erro ao autorizar Strava.", details: message },
-      { status: 500 }
+      { error: status === 403 ? "Conta do Strava não autorizada neste painel." : "Erro ao autorizar Strava.", details: message },
+      { status }
     );
   }
 }

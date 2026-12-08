@@ -1,4 +1,4 @@
-import { getValidStravaAccessToken } from "./strava-auth";
+import { clearStoredStravaToken, getValidStravaAccessToken } from "./strava-auth";
 import { isRunActivity } from "./strava-activity";
 export { isRunActivity, STRAVA_RUN_SPORT_TYPES } from "./strava-activity";
 
@@ -158,6 +158,8 @@ export async function fetchStravaApi<T>(
         };
     const res = await fetch(url, init);
 
+    // Token revogado: descarta o salvo para a próxima visita pedir uma nova autorização.
+    if (res.status === 401) await clearStoredStravaToken();
     if (!res.ok) return null;
     return (await res.json()) as T;
   } catch {
