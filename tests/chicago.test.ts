@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  CHICAGO_GOAL_PACE_SEC_PER_KM,
   CHICAGO_GOAL_TIME_SEC,
+  CHICAGO_PACE_GOALS,
+  paceForGoal,
   buildChicagoPacePlan,
   buildChicagoPacePlanMiles,
   paceSecPerMile,
@@ -10,6 +13,7 @@ import {
   formatRaceClock,
   getChicagoCycleStatus,
 } from "../app/lib/chicago";
+import { formatPace } from "../app/lib/format";
 import {
   DEFAULT_MANAGED_RACES,
   getUpcomingBrazilManagedRaces,
@@ -90,4 +94,22 @@ test("Chicago: passagens por milha a 8:00/mi", () => {
   assert.equal(formatRaceClock(plan[26].elapsedSec), "3:27:49");
   assert.equal(plan[27].label, "Chegada");
   assert.equal(formatRaceClock(plan[27].elapsedSec), "3:29:34");
+});
+
+test("Chicago: metas do quadro fecham abaixo do tempo-alvo", () => {
+  const expected: Record<string, [string, string]> = {
+    sub300: ["4:15/km", "2:59:20"],
+    sub310: ["4:30/km", "3:09:53"],
+    sub320: ["4:44/km", "3:19:43"],
+    sub330: ["4:58/km", "3:29:34"],
+  };
+  for (const goal of CHICAGO_PACE_GOALS) {
+    const pace = paceForGoal(goal.goalTimeSec);
+    const plan = buildChicagoPacePlan(pace);
+    const finish = plan[plan.length - 1].elapsedSec;
+    assert.ok(finish < goal.goalTimeSec, goal.label);
+    assert.ok(goal.goalTimeSec - finish < 60, `${goal.label} não deve sobrar folga demais`);
+    assert.deepEqual([formatPace(pace), formatRaceClock(finish)], expected[goal.key]);
+  }
+  assert.equal(paceForGoal(CHICAGO_GOAL_TIME_SEC), CHICAGO_GOAL_PACE_SEC_PER_KM);
 });

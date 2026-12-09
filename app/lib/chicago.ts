@@ -95,6 +95,21 @@ export function getChicagoCycleStatus(todayKey: string): ChicagoCycleStatus | nu
   };
 }
 
+/** Metas para o quadro de passagens; a meta oficial do ciclo continua sub-3:30. */
+export const CHICAGO_PACE_GOALS = [
+  { key: "sub300", label: "sub-3:00", goalTimeSec: 3 * 3600 },
+  { key: "sub310", label: "sub-3:10", goalTimeSec: 3 * 3600 + 10 * 60 },
+  { key: "sub320", label: "sub-3:20", goalTimeSec: 3 * 3600 + 20 * 60 },
+  { key: "sub330", label: "sub-3:30", goalTimeSec: CHICAGO_GOAL_TIME_SEC },
+] as const;
+
+export type ChicagoPaceGoalKey = (typeof CHICAGO_PACE_GOALS)[number]["key"];
+
+/** Pace inteiro (s/km) que fecha abaixo da meta: 3:30 → 298 (4:58/km), 3:00 → 255 (4:15/km). */
+export function paceForGoal(goalTimeSec: number) {
+  return Math.floor(goalTimeSec / CHICAGO_DISTANCE_KM);
+}
+
 export type PaceCheckpoint = { label: string; km: number; elapsedSec: number };
 
 /** Passagens em pace constante: a cada 5 km, na meia e na chegada. */
