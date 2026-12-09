@@ -3,18 +3,22 @@ export const revalidate = 0;
 
 import Link from "next/link";
 import Navbar from "../components/Navbar";
-import { formatDayMonth, formatKm, formatPace } from "../lib/format";
+import { formatDayMonth, formatKm, formatNumber, formatPace } from "../lib/format";
+import PacePlanCard from "./_components/PacePlanCard";
 import {
   CHICAGO_CYCLE_START_KEY,
   CHICAGO_CYCLE_WEEKS,
   CHICAGO_GOAL,
   CHICAGO_RACE_DATE_KEY,
   CHICAGO_TAPER_START_KEY,
+  KM_PER_MILE,
   buildChicagoPacePlan,
+  buildChicagoPacePlanMiles,
   compareWithChicagoGoal,
   formatGap,
   formatRaceClock,
   getChicagoCycleStatus,
+  paceSecPerMile,
   type ChicagoPhaseId,
 } from "../lib/chicago";
 import { getRaceCalendarTodayKey } from "../lib/race-calendar";
@@ -212,26 +216,23 @@ export default async function ChicagoPage() {
           </section>
 
           {/* ── Plano de pace ── */}
-          <section className="ui-card ui-stack" aria-labelledby="chicago-pace-title">
-            <div style={{ padding: "20px 20px 0" }}>
-              <h2 id="chicago-pace-title" className="ui-h2">Passagens para sub-3:30</h2>
-              <p className="ui-muted">
-                Pace constante de {formatPace(CHICAGO_GOAL.targetPaceSecPerKm)}, chegada em {formatRaceClock(finish.elapsedSec)}.
-                O GPS costuma marcar mais que 42,2 km entre os prédios de Chicago: guie-se pelas placas.
-              </p>
-            </div>
-            <div className="ui-list">
-              {pacePlan.map((checkpoint) => (
-                <div key={checkpoint.label} className="ui-row" style={{ minHeight: 44 }}>
-                  <span className="ui-muted" style={{ color: "var(--ui-text-2)" }}>
-                    {checkpoint.label}
-                    {checkpoint.label === "Meia" || checkpoint.label === "Chegada" ? ` · ${formatKm(checkpoint.km, 1)}` : ""}
-                  </span>
-                  <span className="ui-num" style={{ fontSize: 15 }}>{formatRaceClock(checkpoint.elapsedSec)}</span>
-                </div>
-              ))}
-            </div>
-          </section>
+          <PacePlanCard
+            finishClock={formatRaceClock(finish.elapsedSec)}
+            paceKm={formatPace(CHICAGO_GOAL.targetPaceSecPerKm)}
+            paceMi={formatPace(paceSecPerMile()).replace("/km", "/mi")}
+            km={pacePlan.map((checkpoint) => ({
+              label: checkpoint.label,
+              distance: checkpoint.label === "Meia" || checkpoint.label === "Chegada" ? formatKm(checkpoint.km, 1) : null,
+              clock: formatRaceClock(checkpoint.elapsedSec),
+            }))}
+            mi={buildChicagoPacePlanMiles().map((checkpoint) => ({
+              label: checkpoint.label,
+              distance: checkpoint.label === "Meia" || checkpoint.label === "Chegada"
+                ? `${formatNumber(checkpoint.km / KM_PER_MILE, 1)} mi`
+                : null,
+              clock: formatRaceClock(checkpoint.elapsedSec),
+            }))}
+          />
 
           {/* ── Continuar ── */}
           <nav className="ui-card ui-list" aria-label="Continuar" style={{ marginTop: 12 }}>

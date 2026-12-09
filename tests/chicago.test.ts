@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   CHICAGO_GOAL_TIME_SEC,
   buildChicagoPacePlan,
+  buildChicagoPacePlanMiles,
+  paceSecPerMile,
   compareWithChicagoGoal,
   formatGap,
   formatRaceClock,
@@ -75,4 +77,17 @@ test("Chicago entra no calendário como prova-alvo fora do Brasil", () => {
   assert.equal(chicago.href, "/chicago");
   assert.equal(isBrazilManagedRace(chicago), false);
   assert.ok(!getUpcomingBrazilManagedRaces(DEFAULT_MANAGED_RACES, "2026-12-08").some((race) => race.name === "Chicago"));
+});
+
+test("Chicago: passagens por milha a 8:00/mi", () => {
+  assert.equal(paceSecPerMile(), 480);
+  const plan = buildChicagoPacePlanMiles();
+  assert.equal(plan.length, 28);
+  assert.equal(plan[0].label, "Milha 1");
+  assert.equal(formatRaceClock(plan[0].elapsedSec), "8:00");
+  assert.equal(plan[13].label, "Meia");
+  assert.equal(formatRaceClock(plan[13].elapsedSec), "1:44:47");
+  assert.equal(formatRaceClock(plan[26].elapsedSec), "3:27:49");
+  assert.equal(plan[27].label, "Chegada");
+  assert.equal(formatRaceClock(plan[27].elapsedSec), "3:29:34");
 });

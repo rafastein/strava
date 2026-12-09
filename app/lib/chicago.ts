@@ -108,6 +108,25 @@ export function buildChicagoPacePlan(paceSecPerKm = CHICAGO_GOAL_PACE_SEC_PER_KM
   return marks.map((mark) => ({ ...mark, elapsedSec: Math.round(mark.km * paceSecPerKm) }));
 }
 
+export const KM_PER_MILE = 1.609344;
+export const CHICAGO_DISTANCE_MI = CHICAGO_DISTANCE_KM / KM_PER_MILE;
+
+/** Pace por milha a partir do pace por km: 298 s/km → 480 s/mi (8:00/mi). */
+export function paceSecPerMile(paceSecPerKm = CHICAGO_GOAL_PACE_SEC_PER_KM) {
+  return Math.round(paceSecPerKm * KM_PER_MILE);
+}
+
+/** Passagens nas placas de milha de Chicago (1 a 26), na meia e na chegada. */
+export function buildChicagoPacePlanMiles(paceSecPerKm = CHICAGO_GOAL_PACE_SEC_PER_KM): PaceCheckpoint[] {
+  const marks: Array<{ label: string; km: number }> = [];
+  for (let mile = 1; mile <= 26; mile += 1) {
+    marks.push({ label: `Milha ${mile}`, km: mile * KM_PER_MILE });
+    if (mile === 13) marks.push({ label: "Meia", km: CHICAGO_DISTANCE_KM / 2 });
+  }
+  marks.push({ label: "Chegada", km: CHICAGO_DISTANCE_KM });
+  return marks.map((mark) => ({ ...mark, elapsedSec: Math.round(mark.km * paceSecPerKm) }));
+}
+
 export type ProjectionGap = {
   projectedSec: number;
   /** Positivo: projeção acima da meta (falta tirar esse tempo). */
