@@ -23,7 +23,7 @@ import {
   getEquipmentPurchaseMetadata,
 } from "../lib/equipment-metadata";
 import { getBRDateKey } from "../lib/date-utils";
-import { formatDayMonth, formatKm, formatNumber } from "../lib/format";
+import { formatDayMonth, formatKm, formatLastUse, formatNumber } from "../lib/format";
 import { sortEquipmentByName } from "../lib/equipment-sort";
 import { formatLongRunPace } from "../lib/strava-long-runs";
 import { getStructuredPlannedWorkout } from "../lib/planned-workout";
@@ -164,6 +164,7 @@ function getRecommendationAlternatives(
 }
 
 export default async function EquipamentosPage() {
+  const todayKey = getBRDateKey(new Date().toISOString());
   const [activities, athleteGear, structuredWorkoutResult] = await Promise.all([
     getActivities(),
     getAthleteGear(),
@@ -225,6 +226,7 @@ export default async function EquipamentosPage() {
                     const wear = getWearStatus(gear.totalKm, gear.maxKm);
                     const purchase = getEquipmentPurchaseMetadata(gear.name);
                     const lastUseKey = gear.lastUse ? getBRDateKey(gear.lastUse) : "";
+                    const lastUseLabel = lastUseKey ? formatLastUse(lastUseKey, todayKey) : "";
 
                     return (
                       <details key={gear.gearId} className="ui-acc">
@@ -237,7 +239,12 @@ export default async function EquipamentosPage() {
                             </span>
                             <span className="ui-muted" style={{ fontSize: 12 }}>
                               <span style={{ color: wear.color, fontWeight: 600 }}>{wear.label}</span>
-                              {lastUseKey ? ` · último uso ${formatDayMonth(lastUseKey)}` : ""}
+                              {lastUseLabel ? (
+                                <>
+                                  {" · "}
+                                  <time dateTime={lastUseKey} title={formatDayMonth(lastUseKey)}>{lastUseLabel}</time>
+                                </>
+                              ) : null}
                             </span>
                           </span>
                           <span className="ui-row__side">

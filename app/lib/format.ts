@@ -93,3 +93,19 @@ export function formatDateRangeShort(startKey: string, endKey: string): string {
     ? `${start.day}–${end.day} ${end.month}`
     : `${start.day} ${start.month} – ${end.day} ${end.month}`;
 }
+
+/**
+ * "último uso hoje", "último uso ontem", "último uso há 23 dias".
+ * Chaves no formato AAAA-MM-DD, já no fuso de Brasília.
+ */
+export function formatLastUse(lastUseKey: string, todayKey: string) {
+  const match = (key: string) => /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  const last = match(lastUseKey);
+  const today = match(todayKey);
+  if (!last || !today) return "";
+  const toUtc = (m: RegExpExecArray) => Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const days = Math.round((toUtc(today) - toUtc(last)) / 86_400_000);
+  if (days <= 0) return "último uso hoje";
+  if (days === 1) return "último uso ontem";
+  return `último uso há ${days} dias`;
+}
