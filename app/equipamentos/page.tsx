@@ -12,6 +12,7 @@ import {
   type StravaGear,
 } from "../lib/strava-client";
 import { summarizeEquipmentActivities } from "../lib/equipment-activity-summary";
+import { isGearInRotation } from "../lib/equipment-strava-summary";
 import {
   formatEquipmentPrice,
   formatEquipmentPurchaseDate,
@@ -141,7 +142,7 @@ function buildGearSummaries(
 
   return sortEquipmentByName(
     Array.from(grouped.values()).filter(
-      (gear) => gear.activities > 0 || gear.totalKm > 0 || athleteGearById.has(gear.gearId),
+      (gear) => isGearInRotation(gear.gearId, athleteGear, gear.activities > 0 || gear.totalKm > 0),
     ),
   );
 }

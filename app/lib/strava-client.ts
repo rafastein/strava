@@ -55,6 +55,8 @@ export type StravaGear = {
   distance?: number;
   brand_name?: string;
   model_name?: string;
+  /** Tênis aposentado no Strava (pode nem vir na lista de shoes do atleta). */
+  retired?: boolean;
   frame_type?: number;
   description?: string | null;
 };

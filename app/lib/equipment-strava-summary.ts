@@ -7,6 +7,21 @@ import {
   type GearForRecommendation,
 } from "./equipment-recommendation";
 
+/**
+ * Decide quais tênis estão no rodízio.
+ * Com a lista do Strava em mãos, só entram os que estão nela e não estão aposentados;
+ * sem ela (falha na API), cai no comportamento antigo: quem tem atividade no período.
+ */
+export function isGearInRotation(
+  gearId: string,
+  athleteGear: StravaGear[],
+  hasActivity: boolean,
+) {
+  if (athleteGear.length === 0) return hasActivity;
+  const gear = athleteGear.find((item) => item.id === gearId);
+  return Boolean(gear && !gear.retired);
+}
+
 export type GearRecommendationSummary = GearForRecommendation & {
   gearId: string;
   activities: number;
@@ -59,6 +74,6 @@ export function buildGearRecommendationSummaries(
   });
 
   return Array.from(grouped.values())
-    .filter((gear) => gear.activities > 0 || gear.totalKm > 0 || athleteGearById.has(gear.gearId))
+    .filter((gear) => isGearInRotation(gear.gearId, athleteGear, gear.activities > 0 || gear.totalKm > 0))
     .sort((a, b) => b.totalKm - a.totalKm);
 }
