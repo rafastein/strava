@@ -1,0 +1,229 @@
+From 1e018acbba43558f2c902ac52c5a2330ed20c7d5 Mon Sep 17 00:00:00 2001
+From: Rafael Cabral <rafastein@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 10:31:18 -0300
+Subject: [PATCH] =?UTF-8?q?Chicago:=20passagens=20tamb=C3=A9m=20em=20milha?=
+ =?UTF-8?q?s?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Seletor km/milhas no quadro de passagens, com as 26 placas de milha, a meia e a chegada.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015Cz8kFsQbww5Tg8rYYBjCW
+---
+ app/chicago/_components/PacePlanCard.tsx | 67 ++++++++++++++++++++++++
+ app/chicago/page.tsx                     | 43 +++++++--------
+ app/lib/chicago.ts                       | 19 +++++++
+ tests/chicago.test.ts                    | 15 ++++++
+ 4 files changed, 123 insertions(+), 21 deletions(-)
+ create mode 100644 app/chicago/_components/PacePlanCard.tsx
+
+diff --git a/app/chicago/_components/PacePlanCard.tsx b/app/chicago/_components/PacePlanCard.tsx
+new file mode 100644
+index 0000000..a0dcf3d
+--- /dev/null
++++ b/app/chicago/_components/PacePlanCard.tsx
+@@ -0,0 +1,67 @@
++"use client";
++
++import { useState } from "react";
++
++export type PacePlanRow = { label: string; distance: string | null; clock: string };
++
++type Unit = "km" | "mi";
++
++type Props = {
++  finishClock: string;
++  paceKm: string;
++  paceMi: string;
++  km: PacePlanRow[];
++  mi: PacePlanRow[];
++};
++
++const UNITS: Array<{ key: Unit; label: string }> = [
++  { key: "km", label: "km" },
++  { key: "mi", label: "milhas" },
++];
++
++/** Quadro de passagens com seletor km/milhas (as placas de Chicago são por milha). */
++export default function PacePlanCard({ finishClock, paceKm, paceMi, km, mi }: Props) {
++  const [unit, setUnit] = useState<Unit>("km");
++  const rows = unit === "km" ? km : mi;
++  const pace = unit === "km" ? paceKm : paceMi;
++
++  return (
++    <section className="ui-card ui-stack" aria-labelledby="chicago-pace-title">
++      <div style={{ padding: "20px 20px 0", display: "flex", flexDirection: "column", gap: 12 }}>
++        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
++          <h2 id="chicago-pace-title" className="ui-h2">Passagens para sub-3:30</h2>
++          <div className="ui-seg" role="group" aria-label="Unidade das passagens">
++            {UNITS.map((option) => (
++              <button
++                key={option.key}
++                type="button"
++                className="ui-seg__item"
++                aria-pressed={unit === option.key}
++                onClick={() => setUnit(option.key)}
++              >
++                {option.label}
++              </button>
++            ))}
++          </div>
++        </div>
++        <p className="ui-muted">
++          Pace constante de {pace}, chegada em {finishClock}.{" "}
++          {unit === "mi"
++            ? "Chicago sinaliza cada milha; as placas de 5 km também existem, mas a milha é a referência do percurso."
++            : "O GPS costuma marcar mais que 42,2 km entre os prédios de Chicago: guie-se pelas placas."}
++        </p>
++      </div>
++      <div className="ui-list">
++        {rows.map((row) => (
++          <div key={row.label} className="ui-row" style={{ minHeight: 44 }}>
++            <span className="ui-muted" style={{ color: "var(--ui-text-2)" }}>
++              {row.label}
++              {row.distance ? ` · ${row.distance}` : ""}
++            </span>
++            <span className="ui-num" style={{ fontSize: 15 }}>{row.clock}</span>
++          </div>
++        ))}
++      </div>
++    </section>
++  );
++}
+diff --git a/app/chicago/page.tsx b/app/chicago/page.tsx
+index 09adf21..248c492 100644
+--- a/app/chicago/page.tsx
++++ b/app/chicago/page.tsx
+@@ -3,18 +3,22 @@ export const revalidate = 0;
+ 
+ import Link from "next/link";
+ import Navbar from "../components/Navbar";
+-import { formatDayMonth, formatKm, formatPace } from "../lib/format";
++import { formatDayMonth, formatKm, formatNumber, formatPace } from "../lib/format";
++import PacePlanCard from "./_components/PacePlanCard";
+ import {
+   CHICAGO_CYCLE_START_KEY,
+   CHICAGO_CYCLE_WEEKS,
+   CHICAGO_GOAL,
+   CHICAGO_RACE_DATE_KEY,
+   CHICAGO_TAPER_START_KEY,
++  KM_PER_MILE,
+   buildChicagoPacePlan,
++  buildChicagoPacePlanMiles,
+   compareWithChicagoGoal,
+   formatGap,
+   formatRaceClock,
+   getChicagoCycleStatus,
++  paceSecPerMile,
+   type ChicagoPhaseId,
+ } from "../lib/chicago";
+ import { getRaceCalendarTodayKey } from "../lib/race-calendar";
+@@ -212,26 +216,23 @@ export default async function ChicagoPage() {
+           </section>
+ 
+           {/* ── Plano de pace ── */}
+-          <section className="ui-card ui-stack" aria-labelledby="chicago-pace-title">
+-            <div style={{ padding: "20px 20px 0" }}>
+-              <h2 id="chicago-pace-title" className="ui-h2">Passagens para sub-3:30</h2>
+-              <p className="ui-muted">
+-                Pace constante de {formatPace(CHICAGO_GOAL.targetPaceSecPerKm)}, chegada em {formatRaceClock(finish.elapsedSec)}.
+-                O GPS costuma marcar mais que 42,2 km entre os prédios de Chicago: guie-se pelas placas.
+-              </p>
+-            </div>
+-            <div className="ui-list">
+-              {pacePlan.map((checkpoint) => (
+-                <div key={checkpoint.label} className="ui-row" style={{ minHeight: 44 }}>
+-                  <span className="ui-muted" style={{ color: "var(--ui-text-2)" }}>
+-                    {checkpoint.label}
+-                    {checkpoint.label === "Meia" || checkpoint.label === "Chegada" ? ` · ${formatKm(checkpoint.km, 1)}` : ""}
+-                  </span>
+-                  <span className="ui-num" style={{ fontSize: 15 }}>{formatRaceClock(checkpoint.elapsedSec)}</span>
+-                </div>
+-              ))}
+-            </div>
+-          </section>
++          <PacePlanCard
++            finishClock={formatRaceClock(finish.elapsedSec)}
++            paceKm={formatPace(CHICAGO_GOAL.targetPaceSecPerKm)}
++            paceMi={formatPace(paceSecPerMile()).replace("/km", "/mi")}
++            km={pacePlan.map((checkpoint) => ({
++              label: checkpoint.label,
++              distance: checkpoint.label === "Meia" || checkpoint.label === "Chegada" ? formatKm(checkpoint.km, 1) : null,
++              clock: formatRaceClock(checkpoint.elapsedSec),
++            }))}
++            mi={buildChicagoPacePlanMiles().map((checkpoint) => ({
++              label: checkpoint.label,
++              distance: checkpoint.label === "Meia" || checkpoint.label === "Chegada"
++                ? `${formatNumber(checkpoint.km / KM_PER_MILE, 1)} mi`
++                : null,
++              clock: formatRaceClock(checkpoint.elapsedSec),
++            }))}
++          />
+ 
+           {/* ── Continuar ── */}
+           <nav className="ui-card ui-list" aria-label="Continuar" style={{ marginTop: 12 }}>
+diff --git a/app/lib/chicago.ts b/app/lib/chicago.ts
+index 52e8001..a4434fc 100644
+--- a/app/lib/chicago.ts
++++ b/app/lib/chicago.ts
+@@ -108,6 +108,25 @@ export function buildChicagoPacePlan(paceSecPerKm = CHICAGO_GOAL_PACE_SEC_PER_KM
+   return marks.map((mark) => ({ ...mark, elapsedSec: Math.round(mark.km * paceSecPerKm) }));
+ }
+ 
++export const KM_PER_MILE = 1.609344;
++export const CHICAGO_DISTANCE_MI = CHICAGO_DISTANCE_KM / KM_PER_MILE;
++
++/** Pace por milha a partir do pace por km: 298 s/km → 480 s/mi (8:00/mi). */
++export function paceSecPerMile(paceSecPerKm = CHICAGO_GOAL_PACE_SEC_PER_KM) {
++  return Math.round(paceSecPerKm * KM_PER_MILE);
++}
++
++/** Passagens nas placas de milha de Chicago (1 a 26), na meia e na chegada. */
++export function buildChicagoPacePlanMiles(paceSecPerKm = CHICAGO_GOAL_PACE_SEC_PER_KM): PaceCheckpoint[] {
++  const marks: Array<{ label: string; km: number }> = [];
++  for (let mile = 1; mile <= 26; mile += 1) {
++    marks.push({ label: `Milha ${mile}`, km: mile * KM_PER_MILE });
++    if (mile === 13) marks.push({ label: "Meia", km: CHICAGO_DISTANCE_KM / 2 });
++  }
++  marks.push({ label: "Chegada", km: CHICAGO_DISTANCE_KM });
++  return marks.map((mark) => ({ ...mark, elapsedSec: Math.round(mark.km * paceSecPerKm) }));
++}
++
+ export type ProjectionGap = {
+   projectedSec: number;
+   /** Positivo: projeção acima da meta (falta tirar esse tempo). */
+diff --git a/tests/chicago.test.ts b/tests/chicago.test.ts
+index 0977cc2..231a763 100644
+--- a/tests/chicago.test.ts
++++ b/tests/chicago.test.ts
+@@ -3,6 +3,8 @@ import test from "node:test";
+ import {
+   CHICAGO_GOAL_TIME_SEC,
+   buildChicagoPacePlan,
++  buildChicagoPacePlanMiles,
++  paceSecPerMile,
+   compareWithChicagoGoal,
+   formatGap,
+   formatRaceClock,
+@@ -76,3 +78,16 @@ test("Chicago entra no calendário como prova-alvo fora do Brasil", () => {
+   assert.equal(isBrazilManagedRace(chicago), false);
+   assert.ok(!getUpcomingBrazilManagedRaces(DEFAULT_MANAGED_RACES, "2026-12-08").some((race) => race.name === "Chicago"));
+ });
++
++test("Chicago: passagens por milha a 8:00/mi", () => {
++  assert.equal(paceSecPerMile(), 480);
++  const plan = buildChicagoPacePlanMiles();
++  assert.equal(plan.length, 28);
++  assert.equal(plan[0].label, "Milha 1");
++  assert.equal(formatRaceClock(plan[0].elapsedSec), "8:00");
++  assert.equal(plan[13].label, "Meia");
++  assert.equal(formatRaceClock(plan[13].elapsedSec), "1:44:47");
++  assert.equal(formatRaceClock(plan[26].elapsedSec), "3:27:49");
++  assert.equal(plan[27].label, "Chegada");
++  assert.equal(formatRaceClock(plan[27].elapsedSec), "3:29:34");
++});
+-- 
+2.43.0
+

@@ -1,0 +1,865 @@
+diff --git a/app/components/TodayWorkoutCard.tsx b/app/components/TodayWorkoutCard.tsx
+index 310fec7..e8d8467 100644
+--- a/app/components/TodayWorkoutCard.tsx
++++ b/app/components/TodayWorkoutCard.tsx
+@@ -1,4 +1,5 @@
+ import { formatKm } from "../lib/format";
++import WorkoutSteps from "./WorkoutSteps";
+ import {
+   getStructuredWorkoutPlannedDistanceKm,
+   getStructuredWorkoutSourceLabel,
+@@ -38,12 +39,6 @@ export default function TodayWorkoutCard({
+   const sourceLabel = structuredWorkout
+     ? structuredWorkoutSourceLabel ?? getStructuredWorkoutSourceLabel(structuredWorkout.source)
+     : null;
+-  const evidence = structuredWorkout?.steps.slice(0, 3).map((step) => {
+-    const repeat = step.repeat ? `${step.repeat}x ` : "";
+-    const distance = step.distanceKm ? ` · ${formatKm(step.distanceKm, step.distanceKm < 1 ? 2 : 1)}` : "";
+-    const intensity = step.intensity ? ` · ${step.intensity}` : "";
+-    return `${repeat}${step.label}${distance}${intensity}`;
+-  }) ?? [];
+ 
+   const statusColor = todayOk ? "var(--ui-good)" : todayStatus === "Sem treino" ? "var(--ui-muted)" : "var(--ui-accent)";
+ 
+@@ -58,7 +53,10 @@ export default function TodayWorkoutCard({
+         <>
+           <div>
+             <h2 className="ui-h2" style={{ fontSize: 20 }}>{structuredWorkout.title}</h2>
+-            <p className="ui-muted" style={{ marginTop: 4 }}>fonte: {sourceLabel}</p>
++            <p className="ui-muted" style={{ marginTop: 4 }}>
++              fonte: {sourceLabel}
++              {structuredWorkout.route ? ` · percurso: ${structuredWorkout.route.toLowerCase()}` : ""}
++            </p>
+           </div>
+           <dl className="ui-dl">
+             <div>
+@@ -70,13 +68,8 @@ export default function TodayWorkoutCard({
+               <dd>{formatKm(todayStravaKm)}</dd>
+             </div>
+           </dl>
+-          {evidence.length > 0 ? (
+-            <ul className="ui-list" style={{ listStyle: "none", margin: "0 -20px -20px", borderTop: "1px solid var(--ui-border)" }}>
+-              {evidence.map((item) => (
+-                <li key={item} className="ui-row" style={{ minHeight: 44, fontSize: 14, color: "var(--ui-text-2)" }}>{item}</li>
+-              ))}
+-            </ul>
+-          ) : null}
++          <WorkoutSteps steps={structuredWorkout.steps} />
++          {structuredWorkout.description ? <p className="wk-notes">{structuredWorkout.description}</p> : null}
+         </>
+       ) : (
+         <p className="ui-muted" style={{ fontSize: 14 }}>Nenhum treino previsto para hoje.</p>
+diff --git a/app/components/WorkoutSteps.tsx b/app/components/WorkoutSteps.tsx
+new file mode 100644
+index 0000000..199eadf
+--- /dev/null
++++ b/app/components/WorkoutSteps.tsx
+@@ -0,0 +1,72 @@
++import { formatKm, formatNumber } from "../lib/format";
++import type { PlannedWorkoutStep } from "../lib/planned-workout";
++
++// Etapas do treino: aquecimento, blocos (repetidos ou não), recuperação e desaquecimento.
++
++const KIND_LABEL: Record<NonNullable<PlannedWorkoutStep["kind"]>, string> = {
++  aquecimento: "Aquecimento",
++  bloco: "Bloco",
++  recuperacao: "Recuperação",
++  desaquecimento: "Desaquecimento",
++  outro: "Etapa",
++};
++
++function amount(step: PlannedWorkoutStep) {
++  if (step.distanceKm) return step.distanceKm < 1 ? `${formatNumber(step.distanceKm * 1000)} m` : formatKm(step.distanceKm, step.distanceKm % 1 ? 1 : 0);
++  if (step.durationMin) {
++    if (step.durationMin < 1) return `${Math.round(step.durationMin * 60)} s`;
++    if (step.durationMin >= 60) {
++      const hours = Math.floor(step.durationMin / 60);
++      const minutes = Math.round(step.durationMin % 60);
++      return minutes ? `${hours}h${String(minutes).padStart(2, "0")}` : `${hours}h`;
++    }
++    return `${formatNumber(step.durationMin, step.durationMin % 1 ? 1 : 0)} min`;
++  }
++  return null;
++}
++
++/** "Correr por 5min" → "Correr"; o tempo vai para a coluna da direita. */
++function shortLabel(step: PlannedWorkoutStep) {
++  const label = step.label.replace(/\s+por\s+.+$/i, "").trim();
++  return label || KIND_LABEL[step.kind ?? "outro"];
++}
++
++function StepRow({ step, nested = false }: { step: PlannedWorkoutStep; nested?: boolean }) {
++  const kind = step.kind ?? "outro";
++  return (
++    <li className={`wk-step wk-step--${kind}${nested ? " wk-step--nested" : ""}`}>
++      <span className="wk-step__bar" aria-hidden="true" />
++      <span className="wk-step__main">
++        <span className="wk-step__title">
++          <span className="sr-only">{KIND_LABEL[kind]}: </span>
++          {shortLabel(step)}
++          {step.intensity ? <span className="wk-step__zone">{step.intensity}</span> : null}
++        </span>
++        {step.target ? <span className="ui-muted wk-step__target">pace {step.target}</span> : null}
++      </span>
++      <span className="wk-step__amount">{amount(step) ?? ""}</span>
++    </li>
++  );
++}
++
++export default function WorkoutSteps({ steps }: { steps: PlannedWorkoutStep[] }) {
++  if (!steps.length) return null;
++  return (
++    <ol className="wk-steps" aria-label="Etapas do treino">
++      {steps.map((step, index) =>
++        step.children?.length ? (
++          <li key={`${step.label}-${index}`} className="wk-group">
++            <span className="wk-group__head">{step.repeat ? `${step.repeat}×` : step.label}</span>
++            <ol className="wk-steps wk-steps--nested">
++              {step.children.map((child, childIndex) => (
++                <StepRow key={`${child.label}-${childIndex}`} step={child} nested />
++              ))}
++            </ol>
++          </li>
++        ) : (
++          <StepRow key={`${step.label}-${index}`} step={step.repeat ? { ...step, label: `${step.repeat}× ${step.label}` } : step} />
++        ),
++      )}
++    </ol>
++  );
++}
+diff --git a/app/coros/page.tsx b/app/coros/page.tsx
+index 7bf379f..c4466a6 100644
+--- a/app/coros/page.tsx
++++ b/app/coros/page.tsx
+@@ -3,6 +3,7 @@ export const revalidate = 0;
+ 
+ import Link from "next/link";
+ import Navbar from "../components/Navbar";
++import WorkoutSteps from "../components/WorkoutSteps";
+ import CorosConnectionCard from "./CorosConnectionCard";
+ import CorosImportScheduleForm from "./CorosImportScheduleForm";
+ import { getCorosConnectionInfo } from "../lib/coros-oauth";
+@@ -339,6 +340,7 @@ function WorkoutPreview({ workout, actualKm }: { workout: StructuredPlannedWorko
+     workout.distanceKm ? formatKm(workout.distanceKm) : null,
+     workout.estimatedTime ? workout.estimatedTime : workout.durationMin ? `${workout.durationMin} min` : null,
+     workout.loadTl ? `${Math.round(workout.loadTl)} TL` : null,
++    workout.route ? `percurso: ${workout.route.toLowerCase()}` : null,
+   ].filter(Boolean).join(" · ");
+ 
+   return (
+@@ -348,27 +350,8 @@ function WorkoutPreview({ workout, actualKm }: { workout: StructuredPlannedWorko
+         <p className="ui-muted" style={{ fontSize: 14, marginTop: 4 }}>{summary}</p>
+         {actualKm > 0 ? <p className="ui-muted" style={{ fontSize: 14 }}>Feito hoje: {formatKm(actualKm)}</p> : null}
+       </div>
+-      {workout.description ? <p style={{ fontSize: 14, color: "var(--ui-text-2)" }}>{workout.description}</p> : null}
+-      {workout.steps.length > 0 ? (
+-        <ol className="ui-list" style={{ listStyle: "none", margin: "0 -20px", borderTop: "1px solid var(--ui-border)" }}>
+-          {workout.steps.map((step, index) => (
+-            <li key={`${step.label}-${index}`} className="ui-row" style={{ minHeight: 52 }}>
+-              <span className="ui-row__main">
+-                <span className="ui-row__title" style={{ whiteSpace: "normal" }}>
+-                  {step.repeat ? `${step.repeat}× ` : ""}{step.label}
+-                </span>
+-              </span>
+-              <span className="ui-muted" style={{ flexShrink: 0, textAlign: "right" }}>
+-                {[
+-                  step.distanceKm ? formatKm(step.distanceKm, step.distanceKm < 1 ? 2 : 1) : null,
+-                  step.durationMin ? `${step.durationMin} min` : null,
+-                  step.intensity,
+-                ].filter(Boolean).join(" · ") || "sem alvo"}
+-              </span>
+-            </li>
+-          ))}
+-        </ol>
+-      ) : null}
++      <WorkoutSteps steps={workout.steps} />
++      {workout.description ? <p className="wk-notes">{workout.description}</p> : null}
+     </>
+   );
+ }
+diff --git a/app/lib/coros-sync.ts b/app/lib/coros-sync.ts
+index 9486a2b..52b5512 100644
+--- a/app/lib/coros-sync.ts
++++ b/app/lib/coros-sync.ts
+@@ -1,5 +1,13 @@
+ import { buildCorosScheduleWorkouts } from "./coros-planned-workouts";
+ import {
++  extractCorosCourses,
++  findCourseForWorkout,
++  parseCorosCourseDescription,
++  splitIntoWindows,
++  type CorosCourseDetail,
++} from "./coros-workout-details";
++import {
++  classifyStructuredWorkout,
+   deleteStructuredPlannedWorkout,
+   getAllStructuredPlannedWorkouts,
+   saveStructuredPlannedWorkout,
+@@ -25,6 +33,10 @@ export type CorosSyncStatus = {
+   range?: { start: string; end: string };
+   saved?: number;
+   removed?: number;
++  /** Treinos que vieram com as etapas detalhadas. */
++  detailed?: number;
++  /** Consultas de detalhe que falharam (o treino fica só com o resumo). */
++  detailErrors?: number;
+   error?: string;
+ };
+ 
+@@ -80,6 +92,91 @@ export function decodeCorosToolText(text: string) {
+   return decoded;
+ }
+ 
++// ── Detalhes de cada treino ──
++
++function getScheduleIds(workout: StructuredPlannedWorkout) {
++  const raw = workout.raw as { block?: unknown } | undefined;
++  const lines = Array.isArray(raw?.block) ? raw.block.map(String) : [];
++  const find = (pattern: RegExp) => lines.map((line) => pattern.exec(line)?.[1]).find(Boolean) ?? null;
++  return { planId: find(/^plan id:\s*(\d+)/i), idInPlan: find(/^idinplan:\s*(\d+)/i) };
++}
++
++async function loadCourseDetails(
++  workouts: StructuredPlannedWorkout[],
++  range: { start: string; end: string },
++  callTool: CorosSyncDeps["callTool"],
++) {
++  const courses: CorosCourseDetail[] = [];
++  let errors = 0;
++  const planIds = new Set<string>();
++  const standalone: Array<{ date: string; idInPlan: string }> = [];
++
++  for (const workout of workouts) {
++    const { planId, idInPlan } = getScheduleIds(workout);
++    if (planId) planIds.add(planId);
++    else if (idInPlan) standalone.push({ date: workout.date, idInPlan });
++  }
++
++  // Treinos de plano: uma consulta por plano a cada 28 dias.
++  for (const planId of planIds) {
++    for (const window of splitIntoWindows(range.start, range.end)) {
++      try {
++        const text = decodeCorosToolText(
++          await callTool("queryTrainingPlanDetails", {
++            planId,
++            startDay: toCorosDate(window.start),
++            endDay: toCorosDate(window.end),
++          }),
++        );
++        courses.push(...extractCorosCourses(text));
++      } catch {
++        errors += 1;
++      }
++    }
++  }
++
++  // Treinos avulsos da biblioteca: uma consulta por treino.
++  for (const item of standalone) {
++    try {
++      const text = decodeCorosToolText(
++        await callTool("queryScheduledWorkoutDetails", { date: toCorosDate(item.date), idInPlan: item.idInPlan }),
++      );
++      courses.push(...extractCorosCourses(text, item.date));
++    } catch {
++      errors += 1;
++    }
++  }
++
++  return { courses, errors };
++}
++
++/**
++ * Junta etapas, observações e percurso ao treino da agenda.
++ * O tipo sai só do título e da distância: a observação da assessoria ("leve em razão da prova")
++ * não pode transformar um fartlek em prova.
++ */
++export function applyCourseDetail(workout: StructuredPlannedWorkout, course: CorosCourseDetail | null) {
++  const type = classifyStructuredWorkout({
++    title: workout.title,
++    distanceKm: workout.distanceKm,
++    durationMin: workout.durationMin,
++  });
++  if (!course) return { ...workout, type };
++
++  const detail = parseCorosCourseDescription(course.description);
++  return {
++    ...workout,
++    type,
++    steps: detail.steps.length ? detail.steps : workout.steps,
++    description: detail.notes,
++    route: detail.route,
++    raw: {
++      ...((workout.raw && typeof workout.raw === "object") ? workout.raw : {}),
++      corosCourse: { name: course.name, description: course.description },
++    },
++  };
++}
++
+ /** A resposta tem cara de agenda do COROS? Sem isso, nada é apagado. */
+ export function looksLikeCorosSchedule(text: string) {
+   return /training schedule/i.test(text);
+@@ -109,7 +206,13 @@ export async function syncCorosSchedule(todayKey: string, deps: CorosSyncDeps) {
+   }
+   const newDates = new Set(workouts.map((workout) => workout.date));
+ 
+-  for (const workout of workouts) await deps.save(workout);
++  const { courses, errors: detailErrors } = await loadCourseDetails(workouts, range, deps.callTool);
++  let detailed = 0;
++  for (const workout of workouts) {
++    const course = findCourseForWorkout(courses, workout.date, workout.title);
++    if (course) detailed += 1;
++    await deps.save(applyCourseDetail(workout, course));
++  }
+ 
+   // Treino apagado ou movido no COROS: some daqui também. Só mexe no que veio do COROS, dentro da janela.
+   const stale = (await deps.listSaved()).filter(
+@@ -121,7 +224,7 @@ export async function syncCorosSchedule(todayKey: string, deps: CorosSyncDeps) {
+   );
+   for (const result of stale) await deps.remove(result.date);
+ 
+-  return { range, saved: workouts.length, removed: stale.length };
++  return { range, saved: workouts.length, removed: stale.length, detailed, detailErrors };
+ }
+ 
+ // ── Execução real (Redis + MCP) ──
+diff --git a/app/lib/coros-workout-details.ts b/app/lib/coros-workout-details.ts
+new file mode 100644
+index 0000000..831edd2
+--- /dev/null
++++ b/app/lib/coros-workout-details.ts
+@@ -0,0 +1,184 @@
++import type { PlannedWorkoutStep } from "./planned-workout";
++
++// Detalhes de cada treino do COROS: o MCP devolve a descrição escrita pela assessoria
++// ("1. Aquecer por 10min - Intensidade Z1 - Leve (Pace: 05:44 a 07:22 min/km | ...)").
++// Aqui ela vira etapas (aquecimento, blocos repetidos, desaquecimento), observações e percurso.
++
++export type CorosCourseDetail = {
++  date: string;
++  name: string;
++  description: string;
++};
++
++export type ParsedWorkoutDetail = {
++  steps: PlannedWorkoutStep[];
++  notes: string | null;
++  route: string | null;
++};
++
++function normalize(value: string) {
++  return value
++    .normalize("NFD")
++    .replace(/[̀-ͯ]/g, "")
++    .toLowerCase()
++    .replace(/\s+/g, " ")
++    .trim();
++}
++
++/** "10min", "5km", "400m", "1h20", "1h", "30s", "2:30" → duração em min ou distância em km. */
++export function parseAmount(text: string): { durationMin: number | null; distanceKm: number | null } {
++  const value = text.trim().toLowerCase();
++
++  const km = /^(\d+(?:[.,]\d+)?)\s*km\b/.exec(value);
++  if (km) return { durationMin: null, distanceKm: Number(km[1].replace(",", ".")) };
++
++  const meters = /^(\d+(?:[.,]\d+)?)\s*m\b(?!in)/.exec(value);
++  if (meters) return { durationMin: null, distanceKm: Number(meters[1].replace(",", ".")) / 1000 };
++
++  const hours = /^(\d+)\s*h\s*(\d{1,2})?\b/.exec(value);
++  if (hours) return { durationMin: Number(hours[1]) * 60 + Number(hours[2] ?? 0), distanceKm: null };
++
++  const minutes = /^(\d+(?:[.,]\d+)?)\s*min/.exec(value);
++  if (minutes) return { durationMin: Number(minutes[1].replace(",", ".")), distanceKm: null };
++
++  const seconds = /^(\d+)\s*(?:s|seg)\b/.exec(value);
++  if (seconds) return { durationMin: Math.round((Number(seconds[1]) / 60) * 100) / 100, distanceKm: null };
++
++  const clock = /^(\d{1,2}):(\d{2})\b/.exec(value);
++  if (clock) return { durationMin: Number(clock[1]) + Number(clock[2]) / 60, distanceKm: null };
++
++  return { durationMin: null, distanceKm: null };
++}
++
++function stepKind(verb: string, zone: number | null, insideRepeat: boolean): PlannedWorkoutStep["kind"] {
++  const text = normalize(verb);
++  if (text.startsWith("desaquec")) return "desaquecimento";
++  if (text.startsWith("aquec")) return "aquecimento";
++  if (/^(caminh|trot|recuper|descans|pausa)/.test(text)) return "recuperacao";
++  if (insideRepeat && zone !== null && zone <= 1) return "recuperacao";
++  return "bloco";
++}
++
++/** Uma linha de etapa: "Correr por 5min - Intensidade Z2 - Leve/Moderada (Pace: 04:32 a 05:44 min/km | ...)". */
++export function parseStepLine(line: string, insideRepeat = false): PlannedWorkoutStep | null {
++  const text = line.replace(/^\s*(?:\d+\.|-|•)\s*/, "").trim();
++  if (!text) return null;
++
++  const [head] = text.split(/\s+-\s+intensidade/i);
++  const zoneMatch = /intensidade\s+z\s*(\d)/i.exec(text);
++  const zone = zoneMatch ? Number(zoneMatch[1]) : null;
++  const zoneLabel = /intensidade\s+z\s*\d\s*-\s*([^(]+?)\s*(?:\(|$)/i.exec(text)?.[1]?.trim() ?? null;
++  const pace = /pace:\s*(\d{1,2}:\d{2})\s*a\s*(\d{1,2}:\d{2})/i.exec(text);
++
++  const verbAndAmount = /^(.+?)\s+por\s+(.+)$/i.exec(head.trim());
++  const verb = verbAndAmount?.[1] ?? head.trim();
++  const amount = verbAndAmount ? parseAmount(verbAndAmount[2]) : { durationMin: null, distanceKm: null };
++
++  return {
++    label: head.trim(),
++    repeat: null,
++    distanceKm: amount.distanceKm,
++    durationMin: amount.durationMin,
++    intensity: zone !== null ? `Z${zone}${zoneLabel ? ` ${zoneLabel.toLowerCase()}` : ""}` : null,
++    target: pace ? `${pace[1]}–${pace[2]}/km` : null,
++    kind: stepKind(verb, zone, insideRepeat),
++  };
++}
++
++/** Descrição completa do COROS → etapas, observações e percurso. */
++export function parseCorosCourseDescription(description: string): ParsedWorkoutDetail {
++  const text = description.replace(/\r\n?/g, "\n");
++  const [body, details = ""] = text.split(/-{2,}\s*detalhes do treino\s*-{2,}/i);
++
++  const route = /^\s*percurso:\s*(.+)$/im.exec(details)?.[1]?.trim() || null;
++
++  const steps: PlannedWorkoutStep[] = [];
++  const notes: string[] = [];
++  let group: PlannedWorkoutStep | null = null;
++
++  for (const rawLine of body.split("\n")) {
++    const line = rawLine.trim();
++    if (!line) {
++      group = group && group.children?.length ? null : group;
++      continue;
++    }
++
++    const numbered = /^\d+\.\s*(.+)$/.exec(line);
++    if (numbered) {
++      const repeat = /^repetir\s+(\d+)\s*x?/i.exec(numbered[1].trim());
++      if (repeat) {
++        group = { label: `Repetir ${repeat[1]}×`, repeat: Number(repeat[1]), kind: "bloco", children: [] };
++        steps.push(group);
++      } else {
++        group = null;
++        const step = parseStepLine(numbered[1]);
++        if (step) steps.push(step);
++      }
++      continue;
++    }
++
++    if (/^[-•]\s*/.test(line) && group) {
++      const child = parseStepLine(line, true);
++      if (child) group.children = [...(group.children ?? []), child];
++      continue;
++    }
++
++    group = null;
++    notes.push(line);
++  }
++
++  return {
++    steps: steps.filter((step) => !step.children || step.children.length > 0),
++    notes: notes.length ? notes.join("\n") : null,
++    route,
++  };
++}
++
++/**
++ * Os "Course JSON: {...}" de uma resposta de queryTrainingPlanDetails ou queryScheduledWorkoutDetails,
++ * cada um com a data do dia em que aparece.
++ */
++export function extractCorosCourses(text: string, fallbackDate: string | null = null): CorosCourseDetail[] {
++  const courses: CorosCourseDetail[] = [];
++  let currentDate = fallbackDate;
++
++  for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
++    const day = /^day\s+\d+\s*-\s*(\d{4}-\d{2}-\d{2})/i.exec(line.trim());
++    if (day) {
++      currentDate = day[1];
++      continue;
++    }
++
++    const json = /course json:\s*(\{.*\})\s*$/i.exec(line.trim());
++    if (!json || !currentDate) continue;
++
++    try {
++      const course = JSON.parse(json[1]) as { courseName?: unknown; name?: unknown; courseDescription?: unknown; description?: unknown };
++      const name = String(course.courseName ?? course.name ?? "").trim();
++      const description = String(course.courseDescription ?? course.description ?? "");
++      if (description.trim()) courses.push({ date: currentDate, name, description });
++    } catch {
++      // Linha cortada ou fora do formato: fica sem detalhe, o resto segue.
++    }
++  }
++
++  return courses;
++}
++
++/** O treino da agenda que corresponde a este curso: mesmo dia e mesmo nome; sem nome igual, o único do dia. */
++export function findCourseForWorkout(courses: CorosCourseDetail[], date: string, title: string) {
++  const sameDay = courses.filter((course) => course.date === date);
++  return sameDay.find((course) => normalize(course.name) === normalize(title)) ?? (sameDay.length === 1 ? sameDay[0] : null);
++}
++
++/** Janelas de até 28 dias (o limite de queryTrainingPlanDetails) cobrindo o intervalo. */
++export function splitIntoWindows(startKey: string, endKey: string, maxDays = 28) {
++  const DAY = 86_400_000;
++  const toUtc = (key: string) => Date.UTC(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, Number(key.slice(8, 10)));
++  const toKey = (time: number) => new Date(time).toISOString().slice(0, 10);
++  const windows: Array<{ start: string; end: string }> = [];
++  for (let cursor = toUtc(startKey); cursor <= toUtc(endKey); cursor += maxDays * DAY) {
++    windows.push({ start: toKey(cursor), end: toKey(Math.min(cursor + (maxDays - 1) * DAY, toUtc(endKey))) });
++  }
++  return windows;
++}
+diff --git a/app/lib/planned-workout.ts b/app/lib/planned-workout.ts
+index 22abb06..3a69914 100644
+--- a/app/lib/planned-workout.ts
++++ b/app/lib/planned-workout.ts
+@@ -26,6 +26,8 @@ export type PlannedWorkoutStep = {
+   intensity?: string | null;
+   target?: string | null;
+   kind?: "aquecimento" | "bloco" | "recuperacao" | "desaquecimento" | "outro";
++  /** Etapas de um bloco repetido ("Repetir 3x"): o bloco tem `repeat` e as etapas ficam aqui. */
++  children?: PlannedWorkoutStep[];
+ };
+ 
+ export type StructuredPlannedWorkout = {
+@@ -38,6 +40,8 @@ export type StructuredPlannedWorkout = {
+   estimatedTime?: string | null;
+   loadTl?: number | null;
+   description?: string | null;
++  /** Percurso indicado pela assessoria ("Plano", "Ligeira inclinação", "Cross"). */
++  route?: string | null;
+   steps: PlannedWorkoutStep[];
+   externalId?: string | null;
+   importedAt: string;
+@@ -238,6 +242,9 @@ function normalizeStep(rawStep: unknown): PlannedWorkoutStep | null {
+     intensity: typeof step.intensity === "string" ? step.intensity : null,
+     target: typeof step.target === "string" ? step.target : null,
+     kind: allowedKinds.has(kind ?? "") ? kind : "outro",
++    ...(Array.isArray(step.children)
++      ? { children: step.children.map(normalizeStep).filter((child): child is PlannedWorkoutStep => Boolean(child)) }
++      : {}),
+   };
+ }
+ 
+@@ -305,6 +312,7 @@ export function normalizeStructuredWorkout(
+     estimatedTime,
+     loadTl,
+     description,
++    route: typeof input.route === "string" && input.route.trim() ? input.route.trim() : null,
+     steps,
+     externalId: typeof input.externalId === "string" ? input.externalId : null,
+     importedAt: typeof input.importedAt === "string" ? input.importedAt : new Date().toISOString(),
+diff --git a/app/styles/app.css b/app/styles/app.css
+index e1b09ff..e0a7c51 100644
+--- a/app/styles/app.css
++++ b/app/styles/app.css
+@@ -1351,3 +1351,108 @@
+ .hoje-week__days--compact .hoje-day__track {
+   height: 48px;
+ }
++
++/* ── Etapas do treino ── */
++.wk-steps {
++  list-style: none;
++  margin: 0;
++  padding: 0;
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++}
++
++.wk-step {
++  display: grid;
++  grid-template-columns: 4px 1fr auto;
++  align-items: center;
++  gap: 12px;
++  min-height: 48px;
++  padding: 8px 12px 8px 0;
++  border-radius: 10px;
++  background: var(--ui-surface-2);
++}
++
++.wk-step__bar {
++  align-self: stretch;
++  border-radius: 10px 0 0 10px;
++  background: var(--ui-border-strong);
++}
++
++.wk-step--aquecimento .wk-step__bar,
++.wk-step--desaquecimento .wk-step__bar {
++  background: var(--ui-blue);
++}
++
++.wk-step--bloco .wk-step__bar {
++  background: var(--ui-accent);
++}
++
++.wk-step--recuperacao .wk-step__bar {
++  background: #5d646d;
++}
++
++.wk-step__main {
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
++  min-width: 0;
++}
++
++.wk-step__title {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 4px 8px;
++  font-size: 14px;
++  font-weight: 600;
++}
++
++.wk-step__zone {
++  font-size: 12px;
++  font-weight: 500;
++  color: var(--ui-text-2);
++  padding: 1px 8px;
++  border-radius: 999px;
++  border: 1px solid var(--ui-border-strong);
++}
++
++.wk-step__target {
++  font-size: 12px;
++  font-family: var(--ui-font-num);
++}
++
++.wk-step__amount {
++  font-family: var(--ui-font-num);
++  font-size: 15px;
++  font-weight: 600;
++  white-space: nowrap;
++}
++
++.wk-group {
++  display: grid;
++  grid-template-columns: 40px 1fr;
++  gap: 8px;
++  align-items: stretch;
++}
++
++.wk-group__head {
++  display: grid;
++  place-items: center;
++  border-radius: 10px;
++  border: 1.5px solid var(--ui-accent);
++  color: var(--ui-accent);
++  font-family: var(--ui-font-num);
++  font-size: 15px;
++  font-weight: 700;
++}
++
++.wk-notes {
++  font-size: 14px;
++  color: var(--ui-text-2);
++  white-space: pre-line;
++  padding: 12px 14px;
++  border-radius: 10px;
++  border-left: 3px solid var(--ui-border-strong);
++  background: var(--ui-surface-2);
++}
+diff --git a/tests/coros-sync.test.ts b/tests/coros-sync.test.ts
+index 0924449..d85b4ff 100644
+--- a/tests/coros-sync.test.ts
++++ b/tests/coros-sync.test.ts
+@@ -58,7 +58,7 @@ test("sincronização grava a agenda, apaga o que sumiu do COROS e preserva o re
+   const result = await syncCorosSchedule("2026-11-19", {
+     callTool: async (name, args) => {
+       calls.push([name, args]);
+-      return SCHEDULE;
++      return name === "queryTrainingSchedule" ? SCHEDULE : "Training Plan Detail\n";
+     },
+     save: async (workout) => savedWorkouts.push(workout),
+     listSaved: async () => [
+@@ -70,7 +70,12 @@ test("sincronização grava a agenda, apaga o que sumiu do COROS e preserva o re
+     remove: async (date) => removed.push(date),
+   });
+ 
+-  assert.deepEqual(calls, [["queryTrainingSchedule", { startDate: "20261102", endDate: "20261224" }]]);
++  assert.deepEqual(calls, [
++    ["queryTrainingSchedule", { startDate: "20261102", endDate: "20261224" }],
++    // Detalhes do plano em janelas de até 28 dias.
++    ["queryTrainingPlanDetails", { planId: "1", startDay: "20261102", endDay: "20261129" }],
++    ["queryTrainingPlanDetails", { planId: "1", startDay: "20261130", endDay: "20261224" }],
++  ]);
+   assert.deepEqual(savedWorkouts.map((w) => [w.date, w.distanceKm, w.source]), [
+     ["2026-11-17", 8.5, "coros"],
+     ["2026-11-19", 9.97, "coros"],
+@@ -78,7 +83,7 @@ test("sincronização grava a agenda, apaga o que sumiu do COROS e preserva o re
+   ]);
+   assert.equal(savedWorkouts[2].durationMin, 80);
+   assert.deepEqual(removed, ["2026-11-18"]);
+-  assert.deepEqual(result, { range: { start: "2026-11-02", end: "2026-12-24" }, saved: 3, removed: 1 });
++  assert.deepEqual(result, { range: { start: "2026-11-02", end: "2026-12-24" }, saved: 3, removed: 1, detailed: 0, detailErrors: 0 });
+ });
+ 
+ test("resposta estranha do COROS não apaga nada", async () => {
+@@ -117,7 +122,7 @@ test("resposta do COROS em string JSON (entre aspas, com \\n escrito) é lida",
+ 
+   const saved: string[] = [];
+   const result = await syncCorosSchedule("2026-11-19", {
+-    callTool: async () => JSON.stringify(SCHEDULE),
++    callTool: async (name) => (name === "queryTrainingSchedule" ? JSON.stringify(SCHEDULE) : ""),
+     save: async (workout) => saved.push(workout.date),
+     listSaved: async () => [],
+     remove: async () => undefined,
+diff --git a/tests/coros-workout-details.test.ts b/tests/coros-workout-details.test.ts
+new file mode 100644
+index 0000000..f82ae74
+--- /dev/null
++++ b/tests/coros-workout-details.test.ts
+@@ -0,0 +1,147 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++
++import { applyCourseDetail, syncCorosSchedule } from "../app/lib/coros-sync";
++import {
++  extractCorosCourses,
++  findCourseForWorkout,
++  parseAmount,
++  parseCorosCourseDescription,
++  splitIntoWindows,
++} from "../app/lib/coros-workout-details";
++import { normalizeStructuredWorkout, type StructuredPlannedWorkout } from "../app/lib/planned-workout";
++
++// Descrição real de um fartlek, como o COROS devolve (IDs trocados).
++const FARTLEK =
++  "1. Aquecer por 10min - Intensidade Z1 - Leve (Pace: 05:44 a 07:22 min/km | Velocidade: 8,14 a 10,47 km/h)\r\n\r\n" +
++  "2.  Repetir 3x\r\n" +
++  "- Correr por 5min - Intensidade Z2 - Leve/Moderada (Pace: 04:32 a 05:44 min/km | Velocidade: 10,47 a 13,23 km/h)\r\n" +
++  "- Correr por 2min - Intensidade Z1 - Leve (Pace: 05:44 a 07:22 min/km | Velocidade: 8,14 a 10,47 km/h)\r\n\r\n" +
++  "3. Desaquecer por 5min - Intensidade Z1 - Leve (Pace: 05:44 a 07:22 min/km | Velocidade: 8,14 a 10,47 km/h)\r\n\r\n\r\n\r\n" +
++  "Treino leve em razao da prova\nRegenerativo\r\n\r\n" +
++  "---Detalhes do Treino---\r\nModalidade: Corrida\r\nTipo: Fartlek\r\nPercurso: Ligeira inclinacao\r\nDistancia: 8.898 Km\r\nTempo Minimo: 57:00\r\n( | ) \r\n";
++
++const PLAN_DETAILS = [
++  "Training Plan Detail",
++  "========================",
++  "Days (dayNo 865-866)",
++  "------------------------",
++  "Day 865 - 2026-11-19",
++  "Course 1 [Completed, score 100.0]",
++  "Course: 19/11 Qui - Corrida Fartlek 8,90 - 11,33 Km",
++  `Course JSON: ${JSON.stringify({ dayNo: 865, courseName: "19/11 Qui - Corrida Fartlek 8,90 - 11,33 Km", courseDescription: FARTLEK, sportType: 1, sections: [] })}`,
++  "  Degradation: Absolute pace values cannot be represented as whole seconds per kilometer.",
++  "Day 866 - 2026-11-20",
++  "Course 1 [Not started, score -1.0]",
++  `Course JSON: ${JSON.stringify({ courseName: "20/11 Sex - Corrida Continuo 5,00 Km", courseDescription: "1. Correr por 5km - Intensidade Z2 - Leve/Moderada (Pace: 04:32 a 05:44 min/km)\r\n\r\n---Detalhes do Treino---\r\nPercurso: Cross\r\n" })}`,
++].join("\n");
++
++test("quantidades em português viram minutos ou km", () => {
++  assert.deepEqual(parseAmount("10min"), { durationMin: 10, distanceKm: null });
++  assert.deepEqual(parseAmount("1h20"), { durationMin: 80, distanceKm: null });
++  assert.deepEqual(parseAmount("1h"), { durationMin: 60, distanceKm: null });
++  assert.deepEqual(parseAmount("5km"), { durationMin: null, distanceKm: 5 });
++  assert.deepEqual(parseAmount("400m"), { durationMin: null, distanceKm: 0.4 });
++  assert.deepEqual(parseAmount("30s"), { durationMin: 0.5, distanceKm: null });
++});
++
++test("descrição da assessoria vira aquecimento, bloco repetido, desaquecimento e observação", () => {
++  const detail = parseCorosCourseDescription(FARTLEK);
++
++  assert.equal(detail.route, "Ligeira inclinacao");
++  assert.equal(detail.notes, "Treino leve em razao da prova\nRegenerativo");
++  assert.equal(detail.steps.length, 3);
++
++  const [warmup, repeat, cooldown] = detail.steps;
++  assert.deepEqual(warmup, {
++    label: "Aquecer por 10min",
++    repeat: null,
++    distanceKm: null,
++    durationMin: 10,
++    intensity: "Z1 leve",
++    target: "05:44–07:22/km",
++    kind: "aquecimento",
++  });
++
++  assert.equal(repeat.label, "Repetir 3×");
++  assert.equal(repeat.repeat, 3);
++  assert.deepEqual(repeat.children?.map((step) => [step.label, step.durationMin, step.intensity, step.kind]), [
++    ["Correr por 5min", 5, "Z2 leve/moderada", "bloco"],
++    ["Correr por 2min", 2, "Z1 leve", "recuperacao"],
++  ]);
++
++  assert.equal(cooldown.kind, "desaquecimento");
++  assert.equal(cooldown.durationMin, 5);
++});
++
++test("detalhes do plano: cada curso com a sua data", () => {
++  const courses = extractCorosCourses(PLAN_DETAILS);
++  assert.deepEqual(courses.map((course) => [course.date, course.name]), [
++    ["2026-11-19", "19/11 Qui - Corrida Fartlek 8,90 - 11,33 Km"],
++    ["2026-11-20", "20/11 Sex - Corrida Continuo 5,00 Km"],
++  ]);
++  assert.equal(findCourseForWorkout(courses, "2026-11-20", "outro nome")?.name, "20/11 Sex - Corrida Continuo 5,00 Km");
++  assert.equal(findCourseForWorkout(courses, "2026-11-21", "x"), null);
++});
++
++test("observação com a palavra prova não transforma o fartlek em prova", () => {
++  const base = normalizeStructuredWorkout({
++    date: "2026-11-19",
++    source: "coros",
++    title: "19/11 Qui - Corrida Fartlek 8,90 - 11,33 Km",
++    distanceKm: 9.97,
++  });
++  const [course] = extractCorosCourses(PLAN_DETAILS);
++  const enriched = normalizeStructuredWorkout(applyCourseDetail(base, course) as StructuredPlannedWorkout);
++
++  assert.equal(enriched.type, "fartlek");
++  assert.equal(enriched.route, "Ligeira inclinacao");
++  assert.equal(enriched.description, "Treino leve em razao da prova\nRegenerativo");
++  // O bloco repetido sobrevive à normalização de quando o treino é lido do Redis.
++  assert.equal(enriched.steps[1].children?.length, 2);
++});
++
++test("janelas de 28 dias cobrem o intervalo inteiro", () => {
++  assert.deepEqual(splitIntoWindows("2026-11-02", "2026-12-24"), [
++    { start: "2026-11-02", end: "2026-11-29" },
++    { start: "2026-11-30", end: "2026-12-24" },
++  ]);
++  assert.deepEqual(splitIntoWindows("2026-11-02", "2026-11-05"), [{ start: "2026-11-02", end: "2026-11-05" }]);
++});
++
++test("sincronização grava os treinos com as etapas; falha no detalhe não derruba a agenda", async () => {
++  const schedule = [
++    "Training Schedule",
++    "========================",
++    "",
++    "2026-11-19",
++    "19/11 Qui - Corrida Fartlek 8,90 - 11,33 Km",
++    "Plan ID: 7",
++    "idInPlan: 333",
++    "Distance: 9.97 km",
++    "",
++    "2026-11-21",
++    "Treino avulso",
++    "idInPlan: 900",
++    "Distance: 6.00 km",
++  ].join("\n");
++
++  const saved: StructuredPlannedWorkout[] = [];
++  const result = await syncCorosSchedule("2026-11-19", {
++    callTool: async (name) => {
++      if (name === "queryTrainingSchedule") return JSON.stringify(schedule);
++      if (name === "queryTrainingPlanDetails") return JSON.stringify(PLAN_DETAILS);
++      throw new Error("falhou");
++    },
++    save: async (workout) => saved.push(workout),
++    listSaved: async () => [],
++    remove: async () => undefined,
++  });
++
++  assert.equal(result.saved, 2);
++  assert.equal(result.detailed, 1);
++  assert.equal(result.detailErrors, 1); // o avulso falhou
++  assert.equal(saved[0].steps.length, 3);
++  assert.equal(saved[0].type, "fartlek");
++  assert.equal(saved[1].steps.length, 0);
++});

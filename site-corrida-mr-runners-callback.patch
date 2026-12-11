@@ -1,0 +1,142 @@
+From 5abc3c84a460ca059f90aa7c91929b5482cab755 Mon Sep 17 00:00:00 2001
+From: Rafael Cabral <rafastein@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 06:34:19 -0300
+Subject: [PATCH] =?UTF-8?q?Repassa=20o=20retorno=20da=20autoriza=C3=A7?=
+ =?UTF-8?q?=C3=A3o=20do=20Strava=20para=20o=20MR=20Runners?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+O MR Runners Retrospectiva usa o mesmo app do Strava deste site, cujo
+domínio de callback é este. A rota /mr-runners/callback só repassa
+code, state, scope e error para MR_RUNNERS_CALLBACK_URL (destino fixo,
+HTTPS, sem parâmetros), sem trocar nem salvar token.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015Cz8kKWEkc43krgCAsNqxs
+---
+ app/lib/mr-runners-forward.ts    | 28 ++++++++++++++++++++++++++++
+ app/mr-runners/callback/route.ts | 22 ++++++++++++++++++++++
+ tests/mr-runners-forward.test.ts | 32 ++++++++++++++++++++++++++++++++
+ tsconfig.test.json               |  3 ++-
+ 4 files changed, 84 insertions(+), 1 deletion(-)
+ create mode 100644 app/lib/mr-runners-forward.ts
+ create mode 100644 app/mr-runners/callback/route.ts
+ create mode 100644 tests/mr-runners-forward.test.ts
+
+diff --git a/app/lib/mr-runners-forward.ts b/app/lib/mr-runners-forward.ts
+new file mode 100644
+index 0000000..4afd57a
+--- /dev/null
++++ b/app/lib/mr-runners-forward.ts
+@@ -0,0 +1,28 @@
++// Repasse do retorno da autorização do Strava para o MR Runners Retrospectiva.
++// Os dois sites usam o mesmo app do Strava, cujo domínio de callback é o deste site.
++// O destino vem de uma variável de ambiente fixa, para a rota não virar um redirecionamento aberto.
++
++const FORWARDED_PARAMS = ["code", "state", "scope", "error"] as const;
++const MAX_PARAM_LENGTH = 512;
++
++export function parseForwardTarget(raw: string | undefined): URL | null {
++  if (!raw) return null;
++  try {
++    const url = new URL(raw);
++    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
++    if (url.protocol !== "https:" && !(local && url.protocol === "http:")) return null;
++    if (url.search || url.hash || url.username || url.password) return null;
++    return url;
++  } catch {
++    return null;
++  }
++}
++
++export function buildForwardUrl(target: URL, incoming: URLSearchParams): URL {
++  const dest = new URL(target.href);
++  for (const key of FORWARDED_PARAMS) {
++    const value = incoming.get(key);
++    if (value !== null) dest.searchParams.set(key, value.slice(0, MAX_PARAM_LENGTH));
++  }
++  return dest;
++}
+diff --git a/app/mr-runners/callback/route.ts b/app/mr-runners/callback/route.ts
+new file mode 100644
+index 0000000..9dca333
+--- /dev/null
++++ b/app/mr-runners/callback/route.ts
+@@ -0,0 +1,22 @@
++import { NextRequest, NextResponse } from "next/server";
++import { buildForwardUrl, parseForwardTarget } from "../../lib/mr-runners-forward";
++
++export const dynamic = "force-dynamic";
++
++// Retorno da autorização do Strava do MR Runners Retrospectiva: só repassa code/state/scope/error
++// para MR_RUNNERS_CALLBACK_URL (ex.: https://mr-runners.vercel.app/oauth/callback).
++// Nada é trocado nem salvo aqui; o state é conferido pelo próprio MR Runners.
++export function GET(req: NextRequest) {
++  const target = parseForwardTarget(process.env.MR_RUNNERS_CALLBACK_URL);
++  if (!target) {
++    return NextResponse.json(
++      { error: "Retrospectiva indisponível no momento." },
++      { status: 503, headers: { "Cache-Control": "no-store" } }
++    );
++  }
++
++  const response = NextResponse.redirect(buildForwardUrl(target, req.nextUrl.searchParams), 303);
++  response.headers.set("Cache-Control", "no-store");
++  response.headers.set("Referrer-Policy", "no-referrer");
++  return response;
++}
+diff --git a/tests/mr-runners-forward.test.ts b/tests/mr-runners-forward.test.ts
+new file mode 100644
+index 0000000..7a5ef4c
+--- /dev/null
++++ b/tests/mr-runners-forward.test.ts
+@@ -0,0 +1,32 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++
++import { buildForwardUrl, parseForwardTarget } from "../app/lib/mr-runners-forward";
++
++test("destino do MR Runners: só HTTPS (ou localhost) e sem parâmetros", () => {
++  assert.equal(parseForwardTarget(undefined), null);
++  assert.equal(parseForwardTarget("não é url"), null);
++  assert.equal(parseForwardTarget("http://mr.example/oauth/callback"), null);
++  assert.equal(parseForwardTarget("https://mr.example/oauth/callback?x=1"), null);
++  assert.equal(parseForwardTarget("https://mr.example/oauth/callback#x"), null);
++  assert.equal(parseForwardTarget("https://mr.example/oauth/callback")?.href, "https://mr.example/oauth/callback");
++  assert.equal(parseForwardTarget("http://localhost:8000/oauth/callback")?.href, "http://localhost:8000/oauth/callback");
++});
++
++test("repasse leva só code, state, scope e error para o destino fixo", () => {
++  const target = parseForwardTarget("https://mr.example/oauth/callback")!;
++  const incoming = new URLSearchParams("code=abc&state=xyz&scope=read,activity:read&next=https://evil.example&redirect=//evil");
++  const dest = buildForwardUrl(target, incoming);
++  assert.equal(dest.origin, "https://mr.example");
++  assert.equal(dest.pathname, "/oauth/callback");
++  assert.deepEqual([...dest.searchParams.keys()].sort(), ["code", "scope", "state"]);
++  assert.equal(dest.searchParams.get("state"), "xyz");
++  assert.equal(target.search, "", "o destino original não é alterado");
++});
++
++test("autorização negada também é repassada; valores longos são cortados", () => {
++  const target = parseForwardTarget("https://mr.example/oauth/callback")!;
++  const dest = buildForwardUrl(target, new URLSearchParams("error=access_denied&state=" + "s".repeat(2000)));
++  assert.equal(dest.searchParams.get("error"), "access_denied");
++  assert.equal(dest.searchParams.get("state")?.length, 512);
++});
+diff --git a/tsconfig.test.json b/tsconfig.test.json
+index a9ed3bd..608e7cf 100644
+--- a/tsconfig.test.json
++++ b/tsconfig.test.json
+@@ -32,6 +32,7 @@
+     "app/lib/manual-predictions.ts",
+     "app/lib/equipment-recommendation.ts",
+     "app/lib/equipment-activity-summary.ts",
+-    "app/lib/planned-workout.ts"
++    "app/lib/planned-workout.ts",
++    "app/lib/mr-runners-forward.ts"
+   ]
+ }
+-- 
+2.43.0
+

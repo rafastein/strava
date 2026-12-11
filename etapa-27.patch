@@ -1,0 +1,124 @@
+diff --git a/app/components/BrazilRaceMap.tsx b/app/components/BrazilRaceMap.tsx
+index 0bbb05e..1d1e776 100644
+--- a/app/components/BrazilRaceMap.tsx
++++ b/app/components/BrazilRaceMap.tsx
+@@ -7,6 +7,7 @@ import {
+   Geographies,
+   Geography,
+ } from "@vnedyalk0v/react19-simple-maps";
++import { geoMercator } from "d3-geo";
+ import { feature } from "topojson-client";
+ 
+ type Props = {
+@@ -14,7 +15,7 @@ type Props = {
+ };
+ 
+ const geoUrl = "/maps/brazil-states.geojson";
+-const MAP_CENTER = [-53.4, -16.2] as any;
++const MAP_SIZE = 540;
+ 
+ const EMPTY_FILL = "#16181d";
+ const MAP_STROKE = "#2b313d";
+@@ -121,6 +122,21 @@ export default function BrazilRaceMap({ counts }: Props) {
+     };
+   }, []);
+ 
++  // Projeção ajustada aos estados: o país ocupa o quadro inteiro, com uma margem pequena.
++  const projection = useMemo(
++    () =>
++      geographyData
++        ? geoMercator().fitExtent(
++            [
++              [12, 12],
++              [MAP_SIZE - 12, MAP_SIZE - 12],
++            ],
++            geographyData,
++          )
++        : null,
++    [geographyData],
++  );
++
+   return (
+     <div className="ui-card ui-card--pad">
+       <h2 className="ui-h2">Mapa do Brasil</h2>
+@@ -144,13 +160,9 @@ export default function BrazilRaceMap({ counts }: Props) {
+             </div>
+           ) : (
+             <ComposableMap
+-              projection="geoMercator"
+-              projectionConfig={{
+-                scale: 700,
+-                center: MAP_CENTER,
+-              }}
+-              width={540}
+-              height={540}
++              projection={projection as any}
++              width={MAP_SIZE}
++              height={MAP_SIZE}
+               style={{
+                 width: "100%",
+                 height: "auto",
+diff --git a/app/components/WorldRaceMap.tsx b/app/components/WorldRaceMap.tsx
+index df8f94e..b371f07 100644
+--- a/app/components/WorldRaceMap.tsx
++++ b/app/components/WorldRaceMap.tsx
+@@ -2,12 +2,13 @@
+ "use client";
+ 
+ import { useEffect, useMemo, useState } from "react";
+-import { geoMercator, geoPath } from "d3-geo";
++import { geoNaturalEarth1, geoPath } from "d3-geo";
+ 
+ type Props = {
+   counts: Record<string, number>;
+ };
+ 
++const MAP_WIDTH = 1000;
+ const EMPTY_FILL = "#16181d";
+ const MAP_STROKE = "#2b313d";
+ 
+@@ -95,8 +96,18 @@ export default function WorldRaceMap({ counts }: Props) {
+     [counts]
+   );
+ 
+-  const projection = geoData ? geoMercator().fitSize([1000, 540], geoData) : null;
+-  const pathGenerator = projection ? geoPath().projection(projection) : null;
++  // Sem a Antártida, que ocupava um terço do mapa, e com a Natural Earth, que deixa
++  // os continentes mais largos que a Mercator: o mundo ocupa toda a largura do cartão.
++  const { land, pathGenerator, viewHeight } = useMemo(() => {
++    if (!geoData) return { land: null, pathGenerator: null, viewHeight: 0 };
++    const features = geoData.features.filter((item: any) => !/antarctic/i.test(String(item.properties?.name ?? "")));
++    const collection = { type: "FeatureCollection", features };
++    const projection = geoNaturalEarth1().fitWidth(MAP_WIDTH, collection as any);
++    const path = geoPath().projection(projection);
++    const [[, top], [, bottom]] = path.bounds(collection as any);
++    projection.translate([projection.translate()[0], projection.translate()[1] - top]);
++    return { land: collection, pathGenerator: path, viewHeight: Math.ceil(bottom - top) };
++  }, [geoData]);
+ 
+   return (
+     <div className="ui-card ui-card--pad">
+@@ -112,7 +123,7 @@ export default function WorldRaceMap({ counts }: Props) {
+             >
+               {loadError}
+             </div>
+-          ) : !geoData || !pathGenerator ? (
++          ) : !land || !pathGenerator ? (
+             <div
+               className="flex h-[460px] items-center justify-center text-sm"
+               style={{ color: "var(--text-faint)" }}
+@@ -121,11 +132,11 @@ export default function WorldRaceMap({ counts }: Props) {
+             </div>
+           ) : (
+             <svg
+-              viewBox="0 0 1000 540"
++              viewBox={`0 0 ${MAP_WIDTH} ${viewHeight}`}
+               className="w-full h-auto"
+-              style={{ background: "#0f1115" }}
++              style={{ background: "#0f1115", display: "block" }}
+             >
+-              {geoData.features.map((feature: any, index: number) => {
++              {land.features.map((feature: any, index: number) => {
+                 const name =
+                   feature.properties?.name ||
+                   feature.properties?.NAME ||

@@ -1,0 +1,2809 @@
+diff --git a/.env.example b/.env.example
+index 5a99e04..e62ba1c 100644
+--- a/.env.example
++++ b/.env.example
+@@ -24,5 +24,11 @@ UPSTASH_REDIS_REST_TOKEN=
+ # Enviado no cabeçalho x-admin-secret ou Authorization: Bearer.
+ ADMIN_SECRET=
+ 
+-# ── Opcional: script de importação do COROS ──
++# ── COROS ──
++# A Vercel manda este segredo nas chamadas do cron diário (vercel.json). Gere um valor aleatório.
++CRON_SECRET=
++# Opcionais: servidor MCP e endereço de retorno do login (o padrão é o domínio do site).
++COROS_MCP_URL=
++COROS_REDIRECT_URI=
++# Opcional: script de importação manual
+ COROS_IMPORT_BASE_URL=
+diff --git a/README.md b/README.md
+index 4b9c678..97a8589 100644
+--- a/README.md
++++ b/README.md
+@@ -33,6 +33,7 @@ Todas estão descritas em `.env.example`. Em resumo:
+ 
+ - **Strava:** `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET`, `STRAVA_REFRESH_TOKEN` e a URL pública em `STRAVA_REDIRECT_URI` (ou `NEXT_PUBLIC_APP_URL`).
+ - **Redis/Upstash:** `KV_REST_API_URL` + `KV_REST_API_TOKEN`, ou `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`.
++- **Cron:** `CRON_SECRET`, que a Vercel envia nas chamadas do cron.
+ - **Admin:** `ADMIN_SECRET`. Em produção, sem ele todas as rotas que gravam dados recusam a requisição. O segredo vai no cabeçalho `x-admin-secret` ou em `Authorization: Bearer …`, nunca na URL. `REVALIDATE_SECRET` e `SITE_ADMIN_SECRET` ainda são aceitos como nomes antigos.
+ 
+ ## Estrutura
+@@ -63,7 +64,11 @@ tests/             testes unitários (node:test)
+ ## Como os dados chegam
+ 
+ - **Strava:** buscado no servidor, com cache de 5 minutos (tag `strava`). O botão de atualizar da home chama `/api/revalidate` para limpar o cache.
+-- **COROS:** o MCP do COROS não roda na Vercel. A agenda é importada em `/coros` (ou pelo script) e gravada no Redis como `planned-workout:AAAA-MM-DD`.
++- **COROS:** o site é cliente do MCP oficial (`https://mcp.coros.com/mcp`). Em `/coros`, "Conectar COROS" faz o login OAuth (registro automático do app + PKCE); o refresh token fica no Redis (`coros:oauth`). A agenda (`queryTrainingSchedule`, duas semanas para trás e cinco à frente) é gravada como `planned-workout:AAAA-MM-DD`:
++  - todo dia às 5h (cron da Vercel em `vercel.json`, protegido por `CRON_SECRET`);
++  - ao abrir a home, se a última sincronização tiver mais de 3 horas (roda depois da resposta);
++  - no botão "Sincronizar agora".
++  Treino apagado no COROS some do site na sincronização seguinte. A importação manual (colar o texto) continua como plano B.
+ 
+ O plano de treino vem só do COROS: sem treino cadastrado, a semana aparece sem plano.
+ 
+diff --git a/app/api/auth/coros/callback/route.ts b/app/api/auth/coros/callback/route.ts
+new file mode 100644
+index 0000000..ea3000a
+--- /dev/null
++++ b/app/api/auth/coros/callback/route.ts
+@@ -0,0 +1,48 @@
++import { timingSafeEqual } from "node:crypto";
++import { after, NextRequest, NextResponse } from "next/server";
++import { finishCorosAuthorization } from "../../../../lib/coros-oauth";
++import { runCorosSync } from "../../../../lib/coros-sync";
++import { getRaceCalendarTodayKey } from "../../../../lib/race-calendar";
++import { COROS_OAUTH_COOKIE } from "../shared";
++
++export const dynamic = "force-dynamic";
++
++function back(req: NextRequest, status: string, detail?: string) {
++  const url = new URL("/coros", req.nextUrl.origin);
++  url.searchParams.set("coros", status);
++  if (detail) url.searchParams.set("detalhe", detail.slice(0, 160));
++  const res = NextResponse.redirect(url);
++  res.cookies.delete({ name: COROS_OAUTH_COOKIE, path: "/api/auth/coros" });
++  return res;
++}
++
++function sameState(a: string, b: string) {
++  const left = Buffer.from(a);
++  const right = Buffer.from(b);
++  return left.length === right.length && timingSafeEqual(left, right);
++}
++
++export async function GET(req: NextRequest) {
++  const params = req.nextUrl.searchParams;
++  if (params.get("error")) return back(req, "negado", params.get("error_description") ?? params.get("error") ?? undefined);
++
++  const code = params.get("code");
++  const state = params.get("state");
++  const cookie = req.cookies.get(COROS_OAUTH_COOKIE)?.value ?? "";
++  const [expectedState, verifier] = cookie.split(".");
++
++  // O state só confere se o login começou neste navegador, com a senha administrativa.
++  if (!code || !state || !expectedState || !verifier || !sameState(state, expectedState)) {
++    return back(req, "invalido");
++  }
++
++  try {
++    await finishCorosAuthorization(code, verifier);
++  } catch (error) {
++    return back(req, "erro", error instanceof Error ? error.message : undefined);
++  }
++
++  // Primeira sincronização logo depois de conectar, sem segurar o redirecionamento.
++  after(() => runCorosSync(getRaceCalendarTodayKey(), "conexão").catch(() => undefined));
++  return back(req, "conectado");
++}
+diff --git a/app/api/auth/coros/disconnect/route.ts b/app/api/auth/coros/disconnect/route.ts
+new file mode 100644
+index 0000000..2cdeca9
+--- /dev/null
++++ b/app/api/auth/coros/disconnect/route.ts
+@@ -0,0 +1,12 @@
++import { NextResponse } from "next/server";
++import { requireAdminRequest } from "../../../../lib/admin-auth";
++import { disconnectCoros } from "../../../../lib/coros-oauth";
++
++export const dynamic = "force-dynamic";
++
++export async function POST(req: Request) {
++  const unauthorized = requireAdminRequest(req);
++  if (unauthorized) return unauthorized;
++  await disconnectCoros();
++  return NextResponse.json({ success: true });
++}
+diff --git a/app/api/auth/coros/shared.ts b/app/api/auth/coros/shared.ts
+new file mode 100644
+index 0000000..b3f69c9
+--- /dev/null
++++ b/app/api/auth/coros/shared.ts
+@@ -0,0 +1,8 @@
++import type { NextRequest } from "next/server";
++
++export const COROS_OAUTH_COOKIE = "coros_oauth";
++
++/** Endereço de retorno do login; COROS_REDIRECT_URI força um fixo (ex.: domínio próprio). */
++export function getCorosRedirectUri(req: NextRequest) {
++  return process.env.COROS_REDIRECT_URI || `${req.nextUrl.origin}/api/auth/coros/callback`;
++}
+diff --git a/app/api/auth/coros/start/route.ts b/app/api/auth/coros/start/route.ts
+new file mode 100644
+index 0000000..f9e5a25
+--- /dev/null
++++ b/app/api/auth/coros/start/route.ts
+@@ -0,0 +1,29 @@
++import { NextRequest, NextResponse } from "next/server";
++import { requireAdminRequest } from "../../../../lib/admin-auth";
++import { startCorosAuthorization } from "../../../../lib/coros-oauth";
++import { COROS_OAUTH_COOKIE, getCorosRedirectUri } from "../shared";
++
++export const dynamic = "force-dynamic";
++
++// Só quem tem a senha administrativa começa o login: sem isso, qualquer pessoa
++// poderia ligar a própria conta COROS ao site.
++export async function POST(req: NextRequest) {
++  const unauthorized = requireAdminRequest(req);
++  if (unauthorized) return unauthorized;
++
++  try {
++    const { url, state, verifier } = await startCorosAuthorization(getCorosRedirectUri(req));
++    const res = NextResponse.json({ url });
++    res.cookies.set(COROS_OAUTH_COOKIE, `${state}.${verifier}`, {
++      httpOnly: true,
++      secure: process.env.NODE_ENV === "production",
++      sameSite: "lax",
++      path: "/api/auth/coros",
++      maxAge: 600,
++    });
++    return res;
++  } catch (error) {
++    const message = error instanceof Error ? error.message : "Falha ao iniciar o login no COROS.";
++    return NextResponse.json({ error: message }, { status: 502 });
++  }
++}
+diff --git a/app/api/coros/sync/route.ts b/app/api/coros/sync/route.ts
+new file mode 100644
+index 0000000..8f29ada
+--- /dev/null
++++ b/app/api/coros/sync/route.ts
+@@ -0,0 +1,40 @@
++import { createHash, timingSafeEqual } from "node:crypto";
++import { NextResponse } from "next/server";
++import { requireAdminRequest } from "../../../lib/admin-auth";
++import { runCorosSync } from "../../../lib/coros-sync";
++import { getRaceCalendarTodayKey } from "../../../lib/race-calendar";
++
++export const dynamic = "force-dynamic";
++export const maxDuration = 60;
++
++function isVercelCron(req: Request) {
++  // A Vercel manda "Authorization: Bearer <CRON_SECRET>" nas chamadas do cron.
++  const secret = process.env.CRON_SECRET?.trim();
++  if (!secret) return false;
++  const provided = req.headers.get("authorization") ?? "";
++  const hash = (value: string) => createHash("sha256").update(value).digest();
++  return timingSafeEqual(hash(provided), hash(`Bearer ${secret}`));
++}
++
++async function sync(trigger: string) {
++  try {
++    const status = await runCorosSync(getRaceCalendarTodayKey(), trigger);
++    return NextResponse.json(status, { status: status.ok ? 200 : 502 });
++  } catch (error) {
++    const message = error instanceof Error ? error.message : "Falha ao sincronizar com o COROS.";
++    return NextResponse.json({ ok: false, error: message }, { status: 503 });
++  }
++}
++
++// Cron da Vercel (GET).
++export async function GET(req: Request) {
++  if (!isVercelCron(req)) return NextResponse.json({ error: "Acesso negado." }, { status: 401 });
++  return sync("cron");
++}
++
++// Botão "Sincronizar agora" (POST com a senha administrativa).
++export async function POST(req: Request) {
++  const unauthorized = requireAdminRequest(req);
++  if (unauthorized) return unauthorized;
++  return sync("manual");
++}
+diff --git a/app/coros/CorosConnectionCard.tsx b/app/coros/CorosConnectionCard.tsx
+new file mode 100644
+index 0000000..6388d95
+--- /dev/null
++++ b/app/coros/CorosConnectionCard.tsx
+@@ -0,0 +1,186 @@
++"use client";
++
++import { useRouter } from "next/navigation";
++import { useState } from "react";
++import { fetchWithAdminRetry } from "../lib/admin-client";
++
++type SyncStatus = {
++  at: string;
++  ok: boolean;
++  trigger: string;
++  saved?: number;
++  removed?: number;
++  error?: string;
++} | null;
++
++const RETURN_MESSAGES: Record<string, { text: string; ok: boolean }> = {
++  conectado: { text: "COROS conectado. A primeira sincronização já começou; atualize em alguns segundos.", ok: true },
++  negado: { text: "A autorização foi recusada no COROS.", ok: false },
++  invalido: { text: "O retorno do COROS não confere com o login iniciado aqui. Tente conectar de novo.", ok: false },
++  erro: { text: "O COROS não concluiu o login.", ok: false },
++};
++
++function formatWhen(iso: string) {
++  return new Intl.DateTimeFormat("pt-BR", {
++    timeZone: "America/Sao_Paulo",
++    day: "2-digit",
++    month: "short",
++    hour: "2-digit",
++    minute: "2-digit",
++  }).format(new Date(iso));
++}
++
++export default function CorosConnectionCard({
++  connected,
++  connectedAt,
++  lastSync,
++  redisConfigured,
++  returnStatus,
++  returnDetail,
++}: {
++  connected: boolean;
++  connectedAt: string | null;
++  lastSync: SyncStatus;
++  redisConfigured: boolean;
++  returnStatus: string | null;
++  returnDetail: string | null;
++}) {
++  const router = useRouter();
++  const [busy, setBusy] = useState<"connect" | "sync" | "disconnect" | null>(null);
++  const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(
++    returnStatus && RETURN_MESSAGES[returnStatus]
++      ? {
++          ...RETURN_MESSAGES[returnStatus],
++          text: [RETURN_MESSAGES[returnStatus].text, returnDetail].filter(Boolean).join(" "),
++        }
++      : null,
++  );
++
++  async function connect() {
++    setBusy("connect");
++    setMessage(null);
++    try {
++      const res = await fetchWithAdminRetry("/api/auth/coros/start", { method: "POST" });
++      const body = (await res.json()) as { url?: string; error?: string };
++      if (!res.ok || !body.url) throw new Error(body.error ?? "Não foi possível iniciar o login.");
++      window.location.href = body.url;
++    } catch (error) {
++      setMessage({ text: error instanceof Error ? error.message : "Falha ao conectar.", ok: false });
++      setBusy(null);
++    }
++  }
++
++  async function syncNow() {
++    setBusy("sync");
++    setMessage(null);
++    try {
++      const res = await fetchWithAdminRetry("/api/coros/sync", { method: "POST" });
++      const body = (await res.json()) as NonNullable<SyncStatus>;
++      if (!res.ok || !body.ok) throw new Error(body.error ?? "A sincronização falhou.");
++      setMessage({
++        text: `Agenda sincronizada: ${body.saved ?? 0} treinos gravados${body.removed ? `, ${body.removed} removidos` : ""}.`,
++        ok: true,
++      });
++      router.refresh();
++    } catch (error) {
++      setMessage({ text: error instanceof Error ? error.message : "Falha ao sincronizar.", ok: false });
++    } finally {
++      setBusy(null);
++    }
++  }
++
++  async function disconnect() {
++    if (!window.confirm("Desconectar o COROS? Os treinos já gravados continuam no site.")) return;
++    setBusy("disconnect");
++    try {
++      const res = await fetchWithAdminRetry("/api/auth/coros/disconnect", { method: "POST" });
++      if (!res.ok) throw new Error("Não foi possível desconectar.");
++      router.refresh();
++    } catch (error) {
++      setMessage({ text: error instanceof Error ? error.message : "Falha ao desconectar.", ok: false });
++    } finally {
++      setBusy(null);
++    }
++  }
++
++  return (
++    <section className="ui-card ui-card--pad ui-stack" aria-label="Conexão com o COROS">
++      <div className="ui-section__head" style={{ padding: 0, alignItems: "center" }}>
++        <p className="ui-label-accent">Conexão com o COROS</p>
++        <span
++          style={{
++            fontSize: 12,
++            fontWeight: 600,
++            color: connected ? (lastSync && !lastSync.ok ? "var(--ui-accent)" : "var(--ui-good)") : "var(--ui-muted)",
++          }}
++        >
++          {connected ? (lastSync && !lastSync.ok ? "Com erro" : "Conectado") : "Desconectado"}
++        </span>
++      </div>
++
++      {!redisConfigured ? (
++        <p className="ui-muted" style={{ fontSize: 14 }}>
++          A conexão precisa do Redis (Upstash) configurado no site.
++        </p>
++      ) : connected ? (
++        <dl className="ui-dl">
++          <div>
++            <dt>Última sincronização</dt>
++            <dd style={{ fontSize: 15 }}>
++              {lastSync ? `${formatWhen(lastSync.at)} · ${lastSync.trigger}` : "ainda não rodou"}
++            </dd>
++          </div>
++          <div>
++            <dt>Resultado</dt>
++            <dd style={{ fontSize: 15 }}>
++              {lastSync
++                ? lastSync.ok
++                  ? `${lastSync.saved ?? 0} treinos${lastSync.removed ? ` · ${lastSync.removed} removidos` : ""}`
++                  : lastSync.error ?? "falhou"
++                : "—"}
++            </dd>
++          </div>
++          {connectedAt ? (
++            <div>
++              <dt>Conectado em</dt>
++              <dd style={{ fontSize: 15 }}>{formatWhen(connectedAt)}</dd>
++            </div>
++          ) : null}
++        </dl>
++      ) : (
++        <p className="ui-muted" style={{ fontSize: 14 }}>
++          Conecte a sua conta COROS para a agenda entrar sozinha: todo dia de madrugada e sempre que você abrir o site
++          depois de 3 horas sem sincronizar.
++        </p>
++      )}
++
++      {message ? (
++        <p role="status" style={{ fontSize: 14, color: message.ok ? "var(--ui-good)" : "var(--ui-accent)" }}>
++          {message.text}
++        </p>
++      ) : null}
++
++      {redisConfigured ? (
++        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
++          {connected ? (
++            <>
++              <button type="button" className="ui-btn" onClick={syncNow} disabled={busy !== null}>
++                {busy === "sync" ? "Sincronizando…" : "Sincronizar agora"}
++              </button>
++              <button type="button" className="ui-btn ui-btn--ghost" onClick={connect} disabled={busy !== null}>
++                Reconectar
++              </button>
++              <button type="button" className="ui-btn ui-btn--ghost" onClick={disconnect} disabled={busy !== null}>
++                Desconectar
++              </button>
++            </>
++          ) : (
++            <button type="button" className="ui-btn" onClick={connect} disabled={busy !== null}>
++              {busy === "connect" ? "Abrindo o COROS…" : "Conectar COROS"}
++            </button>
++          )}
++        </div>
++      ) : null}
++    </section>
++  );
++}
+diff --git a/app/coros/page.tsx b/app/coros/page.tsx
+index cd4928b..7bf379f 100644
+--- a/app/coros/page.tsx
++++ b/app/coros/page.tsx
+@@ -3,7 +3,10 @@ export const revalidate = 0;
+ 
+ import Link from "next/link";
+ import Navbar from "../components/Navbar";
++import CorosConnectionCard from "./CorosConnectionCard";
+ import CorosImportScheduleForm from "./CorosImportScheduleForm";
++import { getCorosConnectionInfo } from "../lib/coros-oauth";
++import { readCorosSyncStatus } from "../lib/coros-sync";
+ import CorosSavedWorkoutsList from "./CorosSavedWorkoutsList";
+ import {
+   formatPlannedWorkoutDateWithWeekdayLabel,
+@@ -86,8 +89,18 @@ const SAMPLE_JSON = `{
+   ]
+ }`;
+ 
+-export default async function CorosPage() {
++type PageProps = {
++  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
++};
++
++function firstParam(value: string | string[] | undefined) {
++  return Array.isArray(value) ? value[0] ?? null : value ?? null;
++}
++
++export default async function CorosPage({ searchParams }: PageProps) {
+   const todayIso = getTodayIsoDate();
++  const params = await searchParams;
++  const [corosConnection, corosSync] = await Promise.all([getCorosConnectionInfo(), readCorosSyncStatus()]);
+   const [todayWorkoutResult, nextWorkouts, activities, athlete, raceCalendar] = await Promise.all([
+     getStructuredPlannedWorkout(todayIso),
+     getAllStructuredPlannedWorkouts(),
+@@ -227,12 +240,24 @@ export default async function CorosPage() {
+             <Link href="/equipamentos" className="ui-btn ui-btn--ghost">Ver recomendação de tênis</Link>
+           </section>
+ 
++          {/* ── Conexão ── */}
++          <div style={{ marginTop: 12 }}>
++            <CorosConnectionCard
++              connected={corosConnection.connected}
++              connectedAt={corosConnection.connectedAt}
++              lastSync={corosSync}
++              redisConfigured={todayWorkoutResult.redisConfigured}
++              returnStatus={firstParam(params.coros)}
++              returnDetail={firstParam(params.detalhe)}
++            />
++          </div>
++
+           {/* ── Manutenção, recolhida ── */}
+-          <details className="ui-card ui-details" style={{ marginTop: 12 }}>
+-            <summary>Importar agenda do COROS<Chevron /></summary>
++          <details className="ui-card ui-details">
++            <summary>Importar agenda manualmente<Chevron /></summary>
+             <div className="ui-details__body">
+               <p>
+-                Depois de mudar algo no COROS, consulte a agenda pelo MCP, cole o texto aqui e importe. Teste primeiro;
++                Plano B, se a conexão falhar: consulte a agenda pelo MCP, cole o texto aqui e importe. Teste primeiro;
+                 depois desmarque para gravar. A senha administrativa é pedida na hora de enviar.
+               </p>
+               <CorosImportScheduleForm />
+diff --git a/app/lib/coros-mcp.ts b/app/lib/coros-mcp.ts
+new file mode 100644
+index 0000000..513c4b3
+--- /dev/null
++++ b/app/lib/coros-mcp.ts
+@@ -0,0 +1,48 @@
++import { Client } from "@modelcontextprotocol/sdk/client/index.js";
++import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
++import { COROS_MCP_URL, getCorosAccessToken } from "./coros-oauth";
++
++// Chamada a uma ferramenta do MCP do COROS com o token salvo. Devolve o texto da resposta.
++
++function isUnauthorized(error: unknown) {
++  if ((error as { code?: unknown })?.code === 401) return true;
++  const text = error instanceof Error ? `${error.name} ${error.message}` : String(error);
++  return /401|unauthori[sz]ed|invalid_token/i.test(text);
++}
++
++export async function callCorosToolWithToken(accessToken: string, name: string, args: Record<string, unknown>) {
++  const client = new Client({ name: "strava-do-rafa", version: "1.0.0" });
++  const transport = new StreamableHTTPClientTransport(new URL(COROS_MCP_URL), {
++    requestInit: { headers: { Authorization: `Bearer ${accessToken}` } },
++  });
++
++  try {
++    await client.connect(transport);
++    const result = await client.callTool({ name, arguments: args });
++    const content = Array.isArray(result.content) ? result.content : [];
++    const text = content
++      .filter((item): item is { type: "text"; text: string } => item?.type === "text" && typeof item.text === "string")
++      .map((item) => item.text)
++      .join("\n");
++
++    if (result.isError) throw new Error(`COROS recusou ${name}: ${text.slice(0, 300)}`);
++    return text;
++  } finally {
++    await client.close().catch(() => undefined);
++  }
++}
++
++export async function callCorosTool(name: string, args: Record<string, unknown> = {}) {
++  const token = await getCorosAccessToken();
++  if (!token) throw new Error("COROS não conectado: conecte na página do COROS.");
++
++  try {
++    return await callCorosToolWithToken(token, name, args);
++  } catch (error) {
++    // Token revogado ou expirado antes da hora: renova uma vez e tenta de novo.
++    if (!isUnauthorized(error)) throw error;
++    const fresh = await getCorosAccessToken({ forceRefresh: true });
++    if (!fresh) throw error;
++    return callCorosToolWithToken(fresh, name, args);
++  }
++}
+diff --git a/app/lib/coros-oauth.ts b/app/lib/coros-oauth.ts
+new file mode 100644
+index 0000000..b233797
+--- /dev/null
++++ b/app/lib/coros-oauth.ts
+@@ -0,0 +1,285 @@
++import { createHash, randomBytes } from "node:crypto";
++import { getRedisClient } from "./redis-client";
++
++// Login no MCP do COROS: OAuth 2.1 com registro dinâmico do app e PKCE.
++// O site se cadastra sozinho no servidor de autorização do COROS, você autoriza uma vez,
++// e o refresh token (offline_access) fica no Redis para as sincronizações seguintes.
++
++export const COROS_MCP_URL = process.env.COROS_MCP_URL || "https://mcp.coros.com/mcp";
++const COROS_SCOPES = "openid mcp.tools offline_access";
++const OAUTH_KEY = "coros:oauth";
++
++type FetchLike = typeof fetch;
++
++export type CorosAuthServer = {
++  /** Recurso protegido, como o COROS anuncia (vai no parâmetro `resource`). */
++  resource: string;
++  issuer: string;
++  authorizationEndpoint: string;
++  tokenEndpoint: string;
++  registrationEndpoint: string;
++  revocationEndpoint?: string;
++};
++
++export type CorosClient = {
++  clientId: string;
++  clientSecret?: string;
++  redirectUri: string;
++};
++
++export type CorosTokens = {
++  accessToken: string;
++  refreshToken: string | null;
++  /** Epoch em segundos. */
++  expiresAt: number;
++  scope?: string;
++};
++
++export type CorosOAuthState = {
++  server?: CorosAuthServer;
++  client?: CorosClient;
++  tokens?: CorosTokens;
++  connectedAt?: string;
++};
++
++// ── Armazenamento ──
++
++export type CorosOAuthStore = {
++  read(): Promise<CorosOAuthState>;
++  write(state: CorosOAuthState): Promise<void>;
++};
++
++export const redisCorosOAuthStore: CorosOAuthStore = {
++  async read() {
++    const redis = await getRedisClient();
++    if (!redis) return {};
++    const raw = await redis.get(OAUTH_KEY);
++    if (!raw) return {};
++    return (typeof raw === "string" ? JSON.parse(raw) : raw) as CorosOAuthState;
++  },
++  async write(state) {
++    const redis = await getRedisClient();
++    if (!redis) throw new Error("Redis não configurado: a conexão com o COROS precisa do Upstash.");
++    await redis.set(OAUTH_KEY, JSON.stringify(state));
++  },
++};
++
++// ── Descoberta ──
++
++async function getJson(fetchImpl: FetchLike, url: string, init?: RequestInit) {
++  const res = await fetchImpl(url, { ...init, cache: "no-store" });
++  const text = await res.text();
++  if (!res.ok) throw new Error(`COROS respondeu ${res.status} em ${new URL(url).pathname}: ${text.slice(0, 200)}`);
++  try {
++    return JSON.parse(text) as Record<string, unknown>;
++  } catch {
++    throw new Error(`Resposta inesperada do COROS em ${new URL(url).pathname}.`);
++  }
++}
++
++function requireString(value: unknown, field: string) {
++  if (typeof value !== "string" || !value) throw new Error(`Metadados do COROS sem o campo ${field}.`);
++  return value;
++}
++
++export async function discoverCorosAuthServer(fetchImpl: FetchLike = fetch): Promise<CorosAuthServer> {
++  const mcpOrigin = new URL(COROS_MCP_URL).origin;
++  const resourceMeta = await getJson(fetchImpl, `${mcpOrigin}/.well-known/oauth-protected-resource`);
++  const servers = resourceMeta.authorization_servers;
++  const issuer = Array.isArray(servers) && typeof servers[0] === "string" ? servers[0] : mcpOrigin;
++  const asMeta = await getJson(fetchImpl, `${issuer.replace(/\/$/, "")}/.well-known/oauth-authorization-server`);
++
++  const methods = asMeta.code_challenge_methods_supported;
++  if (Array.isArray(methods) && !methods.includes("S256")) {
++    throw new Error("O servidor do COROS não aceita PKCE S256.");
++  }
++
++  return {
++    resource: typeof resourceMeta.resource === "string" ? resourceMeta.resource : mcpOrigin,
++    issuer: requireString(asMeta.issuer, "issuer"),
++    authorizationEndpoint: requireString(asMeta.authorization_endpoint, "authorization_endpoint"),
++    tokenEndpoint: requireString(asMeta.token_endpoint, "token_endpoint"),
++    registrationEndpoint: requireString(asMeta.registration_endpoint, "registration_endpoint"),
++    revocationEndpoint: typeof asMeta.revocation_endpoint === "string" ? asMeta.revocation_endpoint : undefined,
++  };
++}
++
++// ── Registro do app ──
++
++export async function registerCorosClient(
++  server: CorosAuthServer,
++  redirectUri: string,
++  fetchImpl: FetchLike = fetch,
++): Promise<CorosClient> {
++  const body = await getJson(fetchImpl, server.registrationEndpoint, {
++    method: "POST",
++    headers: { "Content-Type": "application/json", Accept: "application/json" },
++    body: JSON.stringify({
++      client_name: "Strava do Rafa",
++      redirect_uris: [redirectUri],
++      grant_types: ["authorization_code", "refresh_token"],
++      response_types: ["code"],
++      token_endpoint_auth_method: "none",
++      scope: COROS_SCOPES,
++    }),
++  });
++
++  return {
++    clientId: requireString(body.client_id, "client_id"),
++    clientSecret: typeof body.client_secret === "string" ? body.client_secret : undefined,
++    redirectUri,
++  };
++}
++
++// ── PKCE ──
++
++function base64Url(buffer: Buffer) {
++  return buffer.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
++}
++
++export function createPkcePair() {
++  const verifier = base64Url(randomBytes(32));
++  const challenge = base64Url(createHash("sha256").update(verifier).digest());
++  return { verifier, challenge };
++}
++
++// ── Início do login ──
++
++export async function startCorosAuthorization(
++  redirectUri: string,
++  { store = redisCorosOAuthStore, fetchImpl = fetch }: { store?: CorosOAuthStore; fetchImpl?: FetchLike } = {},
++) {
++  if (store === redisCorosOAuthStore && !(await getRedisClient())) {
++    throw new Error("Redis não configurado: a conexão com o COROS precisa do Upstash.");
++  }
++  const state = await store.read();
++  const server = await discoverCorosAuthServer(fetchImpl);
++  // Registro novo quando muda o servidor ou o endereço de retorno (outro domínio, localhost).
++  const client =
++    state.client && state.client.redirectUri === redirectUri && state.server?.issuer === server.issuer
++      ? state.client
++      : await registerCorosClient(server, redirectUri, fetchImpl);
++
++  await store.write({ ...state, server, client });
++
++  const pkce = createPkcePair();
++  const oauthState = base64Url(randomBytes(16));
++  const url = new URL(server.authorizationEndpoint);
++  url.searchParams.set("response_type", "code");
++  url.searchParams.set("client_id", client.clientId);
++  url.searchParams.set("redirect_uri", redirectUri);
++  url.searchParams.set("scope", COROS_SCOPES);
++  url.searchParams.set("state", oauthState);
++  url.searchParams.set("code_challenge", pkce.challenge);
++  url.searchParams.set("code_challenge_method", "S256");
++  url.searchParams.set("resource", server.resource);
++
++  return { url: url.toString(), state: oauthState, verifier: pkce.verifier };
++}
++
++// ── Tokens ──
++
++function parseTokenResponse(body: Record<string, unknown>, previousRefresh: string | null): CorosTokens {
++  const expiresIn = typeof body.expires_in === "number" ? body.expires_in : Number(body.expires_in) || 3600;
++  return {
++    accessToken: requireString(body.access_token, "access_token"),
++    // Alguns servidores só devolvem refresh token novo quando ele gira.
++    refreshToken: typeof body.refresh_token === "string" ? body.refresh_token : previousRefresh,
++    expiresAt: Math.floor(Date.now() / 1000) + expiresIn,
++    scope: typeof body.scope === "string" ? body.scope : undefined,
++  };
++}
++
++function tokenRequestBody(client: CorosClient, server: CorosAuthServer, params: Record<string, string>) {
++  const body = new URLSearchParams({ ...params, client_id: client.clientId, resource: server.resource });
++  if (client.clientSecret) body.set("client_secret", client.clientSecret);
++  return body;
++}
++
++export async function finishCorosAuthorization(
++  code: string,
++  verifier: string,
++  { store = redisCorosOAuthStore, fetchImpl = fetch }: { store?: CorosOAuthStore; fetchImpl?: FetchLike } = {},
++) {
++  const state = await store.read();
++  if (!state.server || !state.client) throw new Error("Login do COROS não foi iniciado por este site.");
++
++  const body = await getJson(fetchImpl, state.server.tokenEndpoint, {
++    method: "POST",
++    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
++    body: tokenRequestBody(state.client, state.server, {
++      grant_type: "authorization_code",
++      code,
++      redirect_uri: state.client.redirectUri,
++      code_verifier: verifier,
++    }),
++  });
++
++  const tokens = parseTokenResponse(body, null);
++  await store.write({ ...state, tokens, connectedAt: new Date().toISOString() });
++  return tokens;
++}
++
++export async function refreshCorosTokens(
++  { store = redisCorosOAuthStore, fetchImpl = fetch }: { store?: CorosOAuthStore; fetchImpl?: FetchLike } = {},
++) {
++  const state = await store.read();
++  if (!state.server || !state.client || !state.tokens?.refreshToken) {
++    throw new Error("COROS não conectado: conecte de novo na página do COROS.");
++  }
++
++  const body = await getJson(fetchImpl, state.server.tokenEndpoint, {
++    method: "POST",
++    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
++    body: tokenRequestBody(state.client, state.server, {
++      grant_type: "refresh_token",
++      refresh_token: state.tokens.refreshToken,
++    }),
++  });
++
++  const tokens = parseTokenResponse(body, state.tokens.refreshToken);
++  await store.write({ ...state, tokens });
++  return tokens;
++}
++
++/** Access token válido por pelo menos mais um minuto; renova quando preciso. */
++export async function getCorosAccessToken(
++  options: { store?: CorosOAuthStore; fetchImpl?: FetchLike; forceRefresh?: boolean } = {},
++) {
++  const store = options.store ?? redisCorosOAuthStore;
++  const state = await store.read();
++  if (!state.tokens) return null;
++
++  const expiring = state.tokens.expiresAt - Math.floor(Date.now() / 1000) < 60;
++  if (!expiring && !options.forceRefresh) return state.tokens.accessToken;
++  return (await refreshCorosTokens({ store, fetchImpl: options.fetchImpl })).accessToken;
++}
++
++export async function disconnectCoros(
++  { store = redisCorosOAuthStore, fetchImpl = fetch }: { store?: CorosOAuthStore; fetchImpl?: FetchLike } = {},
++) {
++  const state = await store.read();
++  const token = state.tokens?.refreshToken ?? state.tokens?.accessToken;
++  if (state.server?.revocationEndpoint && state.client && token) {
++    // Revogar é cortesia: se falhar, o token some do site do mesmo jeito.
++    await fetchImpl(state.server.revocationEndpoint, {
++      method: "POST",
++      headers: { "Content-Type": "application/x-www-form-urlencoded" },
++      body: new URLSearchParams({ token, client_id: state.client.clientId }),
++      cache: "no-store",
++    }).catch(() => undefined);
++  }
++  await store.write({ server: state.server, client: state.client });
++}
++
++export async function getCorosConnectionInfo(store: CorosOAuthStore = redisCorosOAuthStore) {
++  try {
++    const state = await store.read();
++    return {
++      connected: Boolean(state.tokens?.refreshToken || state.tokens?.accessToken),
++      connectedAt: state.connectedAt ?? null,
++    };
++  } catch {
++    return { connected: false, connectedAt: null };
++  }
++}
+diff --git a/app/lib/coros-sync.ts b/app/lib/coros-sync.ts
+new file mode 100644
+index 0000000..e039194
+--- /dev/null
++++ b/app/lib/coros-sync.ts
+@@ -0,0 +1,163 @@
++import { buildCorosScheduleWorkouts } from "./coros-planned-workouts";
++import {
++  deleteStructuredPlannedWorkout,
++  getAllStructuredPlannedWorkouts,
++  saveStructuredPlannedWorkout,
++  type StructuredPlannedWorkout,
++  type StructuredPlannedWorkoutRangeResult,
++} from "./planned-workout";
++import { getRedisClient } from "./redis-client";
++
++// Sincroniza a agenda do COROS com as chaves planned-workout:AAAA-MM-DD.
++// Janela: duas semanas para trás (o histórico do plano) até cinco semanas à frente.
++
++const STATUS_KEY = "coros:sync:status";
++const LOCK_KEY = "coros:sync:lock";
++const WEEKS_BACK = 2;
++const DAYS_AHEAD = 35;
++/** Sincronização "de passagem" (ao abrir o site) só roda se a última tiver mais que isso. */
++export const COROS_SYNC_STALE_MS = 3 * 3600 * 1000;
++
++export type CorosSyncStatus = {
++  at: string;
++  ok: boolean;
++  trigger: string;
++  range?: { start: string; end: string };
++  saved?: number;
++  removed?: number;
++  error?: string;
++};
++
++export type CorosSyncDeps = {
++  callTool: (name: string, args: Record<string, unknown>) => Promise<string>;
++  listSaved: () => Promise<StructuredPlannedWorkoutRangeResult[]>;
++  save: (workout: StructuredPlannedWorkout) => Promise<unknown>;
++  remove: (dateKey: string) => Promise<unknown>;
++};
++
++const DAY_MS = 86_400_000;
++
++function keyToUtc(dateKey: string) {
++  const [y, m, d] = dateKey.split("-").map(Number);
++  return Date.UTC(y, m - 1, d);
++}
++
++function utcToKey(time: number) {
++  return new Date(time).toISOString().slice(0, 10);
++}
++
++/** Janela da sincronização a partir de hoje (AAAA-MM-DD, horário de Brasília). */
++export function getCorosSyncRange(todayKey: string) {
++  const today = keyToUtc(todayKey);
++  const mondayOffset = (new Date(today).getUTCDay() + 6) % 7;
++  const start = today - (mondayOffset + WEEKS_BACK * 7) * DAY_MS;
++  return { start: utcToKey(start), end: utcToKey(today + DAYS_AHEAD * DAY_MS) };
++}
++
++function toCorosDate(dateKey: string) {
++  return dateKey.replaceAll("-", "");
++}
++
++/** A resposta tem cara de agenda do COROS? Sem isso, nada é apagado. */
++export function looksLikeCorosSchedule(text: string) {
++  return /training schedule/i.test(text);
++}
++
++export async function syncCorosSchedule(todayKey: string, deps: CorosSyncDeps) {
++  const range = getCorosSyncRange(todayKey);
++  const text = await deps.callTool("queryTrainingSchedule", {
++    startDate: toCorosDate(range.start),
++    endDate: toCorosDate(range.end),
++  });
++
++  if (!looksLikeCorosSchedule(text)) {
++    throw new Error(`Resposta inesperada do COROS: ${text.slice(0, 160) || "vazia"}`);
++  }
++
++  const workouts = buildCorosScheduleWorkouts({ text }).filter(
++    (workout) => workout.date >= range.start && workout.date <= range.end,
++  );
++  const newDates = new Set(workouts.map((workout) => workout.date));
++
++  for (const workout of workouts) await deps.save(workout);
++
++  // Treino apagado ou movido no COROS: some daqui também. Só mexe no que veio do COROS, dentro da janela.
++  const stale = (await deps.listSaved()).filter(
++    (result) =>
++      result.data?.source === "coros" &&
++      result.date >= range.start &&
++      result.date <= range.end &&
++      !newDates.has(result.date),
++  );
++  for (const result of stale) await deps.remove(result.date);
++
++  return { range, saved: workouts.length, removed: stale.length };
++}
++
++// ── Execução real (Redis + MCP) ──
++
++export async function readCorosSyncStatus(): Promise<CorosSyncStatus | null> {
++  try {
++    const redis = await getRedisClient();
++    if (!redis) return null;
++    const raw = await redis.get(STATUS_KEY);
++    if (!raw) return null;
++    return (typeof raw === "string" ? JSON.parse(raw) : raw) as CorosSyncStatus;
++  } catch {
++    return null;
++  }
++}
++
++async function writeStatus(status: CorosSyncStatus) {
++  const redis = await getRedisClient();
++  if (redis) await redis.set(STATUS_KEY, JSON.stringify(status));
++}
++
++export async function runCorosSync(todayKey: string, trigger: string): Promise<CorosSyncStatus> {
++  const redis = await getRedisClient();
++  if (!redis) throw new Error("Redis não configurado: a sincronização com o COROS precisa do Upstash.");
++
++  // Uma sincronização por vez (cron, botão e abertura do site podem coincidir).
++  const locked = await redis.set(LOCK_KEY, "1", { nx: true, ex: 120 });
++  if (!locked) return { at: new Date().toISOString(), ok: false, trigger, error: "Já existe uma sincronização em andamento." };
++
++  try {
++    const { callCorosTool } = await import("./coros-mcp");
++    const { clearQualityWorkoutsSnapshot } = await import("./quality-workouts-cache");
++    const result = await syncCorosSchedule(todayKey, {
++      callTool: callCorosTool,
++      listSaved: getAllStructuredPlannedWorkouts,
++      save: saveStructuredPlannedWorkout,
++      remove: deleteStructuredPlannedWorkout,
++    });
++    await clearQualityWorkoutsSnapshot();
++    const status: CorosSyncStatus = { at: new Date().toISOString(), ok: true, trigger, ...result };
++    await writeStatus(status);
++    return status;
++  } catch (error) {
++    const status: CorosSyncStatus = {
++      at: new Date().toISOString(),
++      ok: false,
++      trigger,
++      error: error instanceof Error ? error.message : "Falha ao sincronizar com o COROS.",
++    };
++    await writeStatus(status);
++    return status;
++  } finally {
++    await redis.del(LOCK_KEY);
++  }
++}
++
++/** Para chamar com after(): sincroniza só se estiver conectado e a última tiver ficado velha. */
++export async function syncCorosIfStale(todayKey: string, now = Date.now()) {
++  try {
++    const { getCorosConnectionInfo } = await import("./coros-oauth");
++    const { connected } = await getCorosConnectionInfo();
++    if (!connected) return null;
++    const last = await readCorosSyncStatus();
++    if (last && now - Date.parse(last.at) < COROS_SYNC_STALE_MS) return null;
++    return await runCorosSync(todayKey, "abertura do site");
++  } catch {
++    return null;
++  }
++}
+diff --git a/app/page.tsx b/app/page.tsx
+index 86236b3..12f5769 100644
+--- a/app/page.tsx
++++ b/app/page.tsx
+@@ -2,6 +2,8 @@
+ export const revalidate = 0;
+ 
+ import Link from "next/link";
++import { after } from "next/server";
++import { syncCorosIfStale } from "./lib/coros-sync";
+ import Navbar from "./components/Navbar";
+ import RevalidateButton from "./components/RevalidateButton";
+ import TodayWorkoutCard from "./components/TodayWorkoutCard";
+@@ -78,6 +80,8 @@ function getLocalDateKey(activity: StravaActivitySummary) {
+ export default async function Home() {
+   const accessToken = await getValidStravaAccessToken();
+   const todayKey = getRaceCalendarTodayKey();
++  // Agenda do COROS em dia sem atrasar a página: roda depois da resposta, se a última tiver mais de 3 h.
++  after(() => syncCorosIfStale(todayKey));
+   const seasonYear = getYearFromDateKey(todayKey) ?? new Date().getFullYear();
+ 
+   const [
+diff --git a/docs/coros-import.md b/docs/coros-import.md
+index f166a37..3fe3c4d 100644
+--- a/docs/coros-import.md
++++ b/docs/coros-import.md
+@@ -1,4 +1,16 @@
+-# Importação COROS → Upstash
++# COROS → Upstash
++
++## Automático (padrão)
++
++1. Em `/coros`, clique em **Conectar COROS** (pede a senha administrativa) e autorize na conta COROS.
++2. A agenda passa a entrar sozinha: cron diário, abertura da home (se a última tiver mais de 3 h) e o botão **Sincronizar agora**.
++3. O cartão "Conexão com o COROS" mostra a última sincronização e o erro, se houver.
++
++Na Vercel, defina `CRON_SECRET` (valor aleatório) para o cron diário funcionar.
++
++## Manual (plano B)
++
++O fluxo abaixo continua valendo se a conexão falhar.
+ 
+ A página `/coros` e a página `/equipamentos` leem treinos estruturados das chaves:
+ 
+@@ -6,7 +18,7 @@ A página `/coros` e a página `/equipamentos` leem treinos estruturados das cha
+ planned-workout:YYYY-MM-DD
+ ```
+ 
+-O MCP do COROS ainda não roda dentro da Vercel. Por isso o fluxo seguro é:
++Sem a conexão automática, o caminho é:
+ 
+ ```txt
+ COROS MCP → agenda normalizada → /api/coros/import-schedule → Upstash → /coros e /equipamentos
+diff --git a/package-lock.json b/package-lock.json
+index 3f0df84..0e35906 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -10,6 +10,7 @@
+       "dependencies": {
+         "@fontsource-variable/inter": "^5.3.0",
+         "@fontsource-variable/space-grotesk": "^5.3.0",
++        "@modelcontextprotocol/sdk": "^1.32.2",
+         "@upstash/redis": "^1.38.0",
+         "@vnedyalk0v/react19-simple-maps": "^2.0.7",
+         "chart.js": "^4.5.1",
+@@ -30,7 +31,8 @@
+         "eslint": "^9",
+         "eslint-config-next": "^16.4.6",
+         "tailwindcss": "^4",
+-        "typescript": "^5"
++        "typescript": "^5",
++        "zod": "^4.6.7"
+       }
+     },
+     "node_modules/@alloc/quick-lru": {
+@@ -481,6 +483,18 @@
+         "url": "https://github.com/sponsors/ayuhito"
+       }
+     },
++    "node_modules/@hono/node-server": {
++      "version": "2.1.9",
++      "resolved": "https://registry.npmjs.org/@hono/node-server/-/node-server-2.1.9.tgz",
++      "integrity": "sha512-Sk4NQd3GFY0WZWCzndwFMPwJhtD0y9qjsQ+pjID0/03nK9pxyBCUoUHCho8QYBLBVhi0ssL8UkNPHqbgSOFPIQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=20"
++      },
++      "peerDependencies": {
++        "hono": "^4 || ^5.0.0-0"
++      }
++    },
+     "node_modules/@humanfs/core": {
+       "version": "0.19.2",
+       "resolved": "https://registry.npmjs.org/@humanfs/core/-/core-0.19.2.tgz",
+@@ -1111,6 +1125,68 @@
+       "integrity": "sha512-M5UknZPHRu3DEDWoipU6sE8PdkZ6Z/S+v4dD+Ke8IaNlpdSQah50lz1KtcFBa2vsdOnwbbnxJwVM4wty6udA5w==",
+       "license": "MIT"
+     },
++    "node_modules/@modelcontextprotocol/sdk": {
++      "version": "1.32.2",
++      "resolved": "https://registry.npmjs.org/@modelcontextprotocol/sdk/-/sdk-1.32.2.tgz",
++      "integrity": "sha512-SWsVtH/0vULSQStoZ6xxH2K09Li8fXYTMC64ZeogCdpZ3XSi1eCPOByV1OpuJxuI3OcmHhosDWYyii07tpPsLw==",
++      "license": "MIT",
++      "dependencies": {
++        "@hono/node-server": "^1.19.9 || ^2.0.5",
++        "ajv": "^8.17.1",
++        "ajv-formats": "^3.0.1",
++        "content-type": "^1.0.5",
++        "cors": "^2.8.5",
++        "cross-spawn": "^7.0.5",
++        "eventsource": "^3.0.2",
++        "eventsource-parser": "^3.0.0",
++        "express": "^5.2.1",
++        "express-rate-limit": "^8.2.1",
++        "hono": "^4.11.4",
++        "jose": "^6.1.3",
++        "json-schema-typed": "^8.0.2",
++        "pkce-challenge": "^5.0.0",
++        "raw-body": "^3.0.0",
++        "zod": "^3.25 || ^4.0",
++        "zod-to-json-schema": "^3.25.1"
++      },
++      "engines": {
++        "node": ">=18"
++      },
++      "peerDependencies": {
++        "@cfworker/json-schema": "^4.1.1",
++        "zod": "^3.25 || ^4.0"
++      },
++      "peerDependenciesMeta": {
++        "@cfworker/json-schema": {
++          "optional": true
++        },
++        "zod": {
++          "optional": false
++        }
++      }
++    },
++    "node_modules/@modelcontextprotocol/sdk/node_modules/ajv": {
++      "version": "8.20.0",
++      "resolved": "https://registry.npmjs.org/ajv/-/ajv-8.20.0.tgz",
++      "integrity": "sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==",
++      "license": "MIT",
++      "dependencies": {
++        "fast-deep-equal": "^3.1.3",
++        "fast-uri": "^3.0.1",
++        "json-schema-traverse": "^1.0.0",
++        "require-from-string": "^2.0.2"
++      },
++      "funding": {
++        "type": "github",
++        "url": "https://github.com/sponsors/epoberezkin"
++      }
++    },
++    "node_modules/@modelcontextprotocol/sdk/node_modules/json-schema-traverse": {
++      "version": "1.0.0",
++      "resolved": "https://registry.npmjs.org/json-schema-traverse/-/json-schema-traverse-1.0.0.tgz",
++      "integrity": "sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug==",
++      "license": "MIT"
++    },
+     "node_modules/@napi-rs/wasm-runtime": {
+       "version": "0.2.12",
+       "resolved": "https://registry.npmjs.org/@napi-rs/wasm-runtime/-/wasm-runtime-0.2.12.tgz",
+@@ -2306,6 +2382,19 @@
+         "react-dom": ">=19.0.0"
+       }
+     },
++    "node_modules/accepts": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/accepts/-/accepts-2.0.0.tgz",
++      "integrity": "sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng==",
++      "license": "MIT",
++      "dependencies": {
++        "mime-types": "^3.0.0",
++        "negotiator": "^1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
+     "node_modules/acorn": {
+       "version": "8.16.0",
+       "resolved": "https://registry.npmjs.org/acorn/-/acorn-8.16.0.tgz",
+@@ -2346,6 +2435,45 @@
+         "url": "https://github.com/sponsors/epoberezkin"
+       }
+     },
++    "node_modules/ajv-formats": {
++      "version": "3.0.1",
++      "resolved": "https://registry.npmjs.org/ajv-formats/-/ajv-formats-3.0.1.tgz",
++      "integrity": "sha512-8iUql50EUR+uUcdRQ3HDqa6EVyo3docL8g5WJ3FNcWmu62IbkGUue/pEyLBW8VGKKucTPgqeks4fIU1DA4yowQ==",
++      "license": "MIT",
++      "dependencies": {
++        "ajv": "^8.0.0"
++      },
++      "peerDependencies": {
++        "ajv": "^8.0.0"
++      },
++      "peerDependenciesMeta": {
++        "ajv": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/ajv-formats/node_modules/ajv": {
++      "version": "8.20.0",
++      "resolved": "https://registry.npmjs.org/ajv/-/ajv-8.20.0.tgz",
++      "integrity": "sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==",
++      "license": "MIT",
++      "dependencies": {
++        "fast-deep-equal": "^3.1.3",
++        "fast-uri": "^3.0.1",
++        "json-schema-traverse": "^1.0.0",
++        "require-from-string": "^2.0.2"
++      },
++      "funding": {
++        "type": "github",
++        "url": "https://github.com/sponsors/epoberezkin"
++      }
++    },
++    "node_modules/ajv-formats/node_modules/json-schema-traverse": {
++      "version": "1.0.0",
++      "resolved": "https://registry.npmjs.org/json-schema-traverse/-/json-schema-traverse-1.0.0.tgz",
++      "integrity": "sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug==",
++      "license": "MIT"
++    },
+     "node_modules/ansi-styles": {
+       "version": "4.3.0",
+       "resolved": "https://registry.npmjs.org/ansi-styles/-/ansi-styles-4.3.0.tgz",
+@@ -2611,6 +2739,43 @@
+         "node": ">=6.0.0"
+       }
+     },
++    "node_modules/body-parser": {
++      "version": "2.4.0",
++      "resolved": "https://registry.npmjs.org/body-parser/-/body-parser-2.4.0.tgz",
++      "integrity": "sha512-Ifk1KcLrxaGt1occQagQNFNNOqRt1LFuehEnHHzB8Z6cRgIxRU1TBaiIsUiCdA+gy5PL7Y1IX31DNKkRmxtXjQ==",
++      "license": "MIT",
++      "dependencies": {
++        "bytes": "^3.1.2",
++        "content-type": "^2.1.0",
++        "debug": "^4.4.3",
++        "http-errors": "^2.0.1",
++        "iconv-lite": "^0.7.3",
++        "on-finished": "^2.4.1",
++        "qs": "^6.16.1",
++        "raw-body": "^3.0.2",
++        "type-is": "^2.1.0"
++      },
++      "engines": {
++        "node": ">=18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/body-parser/node_modules/content-type": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/content-type/-/content-type-2.1.0.tgz",
++      "integrity": "sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
+     "node_modules/brace-expansion": {
+       "version": "1.1.22",
+       "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-1.1.22.tgz",
+@@ -2669,6 +2834,15 @@
+         "node": "^6 || ^7 || ^8 || ^9 || ^10 || ^11 || ^12 || >=13.7"
+       }
+     },
++    "node_modules/bytes": {
++      "version": "3.1.2",
++      "resolved": "https://registry.npmjs.org/bytes/-/bytes-3.1.2.tgz",
++      "integrity": "sha512-/Nf7TyzTx6S3yRJObOAV7956r8cr2+Oj8AC5dt8wSP3BQAoeX58NoHyCU8P8zGkNXStjTSi6fzO6F0pBdcYbEg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
+     "node_modules/call-bind": {
+       "version": "1.0.9",
+       "resolved": "https://registry.npmjs.org/call-bind/-/call-bind-1.0.9.tgz",
+@@ -2692,7 +2866,6 @@
+       "version": "1.0.2",
+       "resolved": "https://registry.npmjs.org/call-bind-apply-helpers/-/call-bind-apply-helpers-1.0.2.tgz",
+       "integrity": "sha512-Sp1ablJ0ivDkSzjcaJdxEunN5/XvksFJ2sMBFfq6x0ryhQV/2b/KwFe21cMpmHtPOSij8K99/wSfoEuTObmuMQ==",
+-      "dev": true,
+       "license": "MIT",
+       "dependencies": {
+         "es-errors": "^1.3.0",
+@@ -2706,7 +2879,6 @@
+       "version": "1.0.4",
+       "resolved": "https://registry.npmjs.org/call-bound/-/call-bound-1.0.4.tgz",
+       "integrity": "sha512-+ys997U96po4Kx/ABpBCqhA9EuxJaQWDQg7295H4hBphv3IZg0boBKuwYpt4YXp6MZ5AmZQnU/tyMTlRpaSejg==",
+-      "dev": true,
+       "license": "MIT",
+       "dependencies": {
+         "call-bind-apply-helpers": "^1.0.2",
+@@ -2817,6 +2989,28 @@
+       "dev": true,
+       "license": "MIT"
+     },
++    "node_modules/content-disposition": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/content-disposition/-/content-disposition-2.0.1.tgz",
++      "integrity": "sha512-e+H0ZXHSWYrENhQzw1LPuP4oF5MzVKmDU6d3hxlvaPEYLLg62MxtQNPRx4SYSuYJSBUgnQIG4HIN2tEtNv7Dog==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/content-type": {
++      "version": "1.0.5",
++      "resolved": "https://registry.npmjs.org/content-type/-/content-type-1.0.5.tgz",
++      "integrity": "sha512-nTjqfcBFEipKdXCv4YDQWCfmcLZKm81ldF0pAopTvyrFGVbcR6P/VAAd5G7N+0tTr8QqiU0tFadD6FK4NtJwOA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
+     "node_modules/convert-source-map": {
+       "version": "2.0.0",
+       "resolved": "https://registry.npmjs.org/convert-source-map/-/convert-source-map-2.0.0.tgz",
+@@ -2824,11 +3018,45 @@
+       "dev": true,
+       "license": "MIT"
+     },
++    "node_modules/cookie": {
++      "version": "0.7.2",
++      "resolved": "https://registry.npmjs.org/cookie/-/cookie-0.7.2.tgz",
++      "integrity": "sha512-yki5XnKuf750l50uGTllt6kKILY4nQ1eNIQatoXEByZ5dWgnKqbnqmTrBE5B4N7lrMJKQ2ytWMiTO2o0v6Ew/w==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/cookie-signature": {
++      "version": "1.2.2",
++      "resolved": "https://registry.npmjs.org/cookie-signature/-/cookie-signature-1.2.2.tgz",
++      "integrity": "sha512-D76uU73ulSXrD1UXF4KE2TMxVVwhsnCgfAyTg9k8P6KGZjlXKrOLe4dJQKI3Bxi5wjesZoFXJWElNWBjPZMbhg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.6.0"
++      }
++    },
++    "node_modules/cors": {
++      "version": "2.8.6",
++      "resolved": "https://registry.npmjs.org/cors/-/cors-2.8.6.tgz",
++      "integrity": "sha512-tJtZBBHA6vjIAaF6EnIaq6laBBP9aq/Y3ouVJjEfoHbRBcHBAHYcMh/w8LDrk2PvIMMq8gmopa5D4V8RmbrxGw==",
++      "license": "MIT",
++      "dependencies": {
++        "object-assign": "^4",
++        "vary": "^1"
++      },
++      "engines": {
++        "node": ">= 0.10"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
+     "node_modules/cross-spawn": {
+       "version": "7.0.6",
+       "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz",
+       "integrity": "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==",
+-      "dev": true,
+       "license": "MIT",
+       "dependencies": {
+         "path-key": "^3.1.0",
+@@ -3040,7 +3268,6 @@
+       "version": "4.4.3",
+       "resolved": "https://registry.npmjs.org/debug/-/debug-4.4.3.tgz",
+       "integrity": "sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==",
+-      "dev": true,
+       "license": "MIT",
+       "dependencies": {
+         "ms": "^2.1.3"
+@@ -3097,6 +3324,15 @@
+         "url": "https://github.com/sponsors/ljharb"
+       }
+     },
++    "node_modules/depd": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/depd/-/depd-2.0.0.tgz",
++      "integrity": "sha512-g7nH6P6dyDioJogAAGprGpCtVImJhpPk/roCzdb3fIh61/s/nPsfR6onyMwkCAR/OlC3yBC0lESvUoQEAssIrw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
+     "node_modules/detect-libc": {
+       "version": "2.1.2",
+       "resolved": "https://registry.npmjs.org/detect-libc/-/detect-libc-2.1.2.tgz",
+@@ -3124,7 +3360,6 @@
+       "version": "1.0.1",
+       "resolved": "https://registry.npmjs.org/dunder-proto/-/dunder-proto-1.0.1.tgz",
+       "integrity": "sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==",
+-      "dev": true,
+       "license": "MIT",
+       "dependencies": {
+         "call-bind-apply-helpers": "^1.0.1",
+@@ -3135,6 +3370,12 @@
+         "node": ">= 0.4"
+       }
+     },
++    "node_modules/ee-first": {
++      "version": "1.1.1",
++      "resolved": "https://registry.npmjs.org/ee-first/-/ee-first-1.1.1.tgz",
++      "integrity": "sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow==",
++      "license": "MIT"
++    },
+     "node_modules/electron-to-chromium": {
+       "version": "1.5.487",
+       "resolved": "https://registry.npmjs.org/electron-to-chromium/-/electron-to-chromium-1.5.487.tgz",
+@@ -3149,6 +3390,19 @@
+       "dev": true,
+       "license": "MIT"
+     },
++    "node_modules/encodeurl": {
++      "version": "2.0.3",
++      "resolved": "https://registry.npmjs.org/encodeurl/-/encodeurl-2.0.3.tgz",
++      "integrity": "sha512-mIteYONiEfc4xWf2F1WXovh1c8npzS00vNeiUPdwFF+QlVJni+gNvpQltLMQhob8rew/bWWc/bGTuUr0EUGt0w==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
+     "node_modules/enhanced-resolve": {
+       "version": "5.20.1",
+       "resolved": "https://registry.npmjs.org/enhanced-resolve/-/enhanced-resolve-5.20.1.tgz",
+@@ -3236,7 +3490,6 @@
+       "version": "1.0.1",
+       "resolved": "https://registry.npmjs.org/es-define-property/-/es-define-property-1.0.1.tgz",
+       "integrity": "sha512-e3nRfgfUZ4rNGL232gUgX06QNyyez04KdjFrF+LTRoOXmrOgFKDg4BCdsjW8EnT69eqdYGmRpJwiPVYNrCaW3g==",
+-      "dev": true,
+       "license": "MIT",
+       "engines": {
+         "node": ">= 0.4"
+@@ -3246,7 +3499,6 @@
+       "version": "1.3.0",
+       "resolved": "https://registry.npmjs.org/es-errors/-/es-errors-1.3.0.tgz",
+       "integrity": "sha512-Zf5H2Kxt2xjTvbJvP2ZWLEICxA6j+hAmMzIlypy4xcBg1vKVnx89Wy0GbS+kf5cwCVFFzdCFh2XSCFNULS6csw==",
+-      "dev": true,
+       "license": "MIT",
+       "engines": {
+         "node": ">= 0.4"
+@@ -3284,7 +3536,6 @@
+       "version": "1.1.1",
+       "resolved": "https://registry.npmjs.org/es-object-atoms/-/es-object-atoms-1.1.1.tgz",
+       "integrity": "sha512-FGgH2h8zKNim9ljj7dankFPcICIK9Cp5bm+c2gQSYePhpaG5+esrLODihIorn+Pe6FGJzWhXQotPv73jTaldXA==",
+-      "dev": true,
+       "license": "MIT",
+       "dependencies": {
+         "es-errors": "^1.3.0"
+@@ -3350,6 +3601,12 @@
+         "node": ">=6"
+       }
+     },
++    "node_modules/escape-html": {
++      "version": "1.0.3",
++      "resolved": "https://registry.npmjs.org/escape-html/-/escape-html-1.0.3.tgz",
++      "integrity": "sha512-NiSupZ4OeuGwr68lGIeym/ksIZMJodUGOSCZ/FSnTxcrekbvqrgdUxlJOMpijaKZVjAJrWrGs/6Jy8OMuyj9ow==",
++      "license": "MIT"
++    },
+     "node_modules/escape-string-regexp": {
+       "version": "4.0.0",
+       "resolved": "https://registry.npmjs.org/escape-string-regexp/-/escape-string-regexp-4.0.0.tgz",
+@@ -3769,11 +4026,115 @@
+         "node": ">=0.10.0"
+       }
+     },
++    "node_modules/etag": {
++      "version": "1.8.1",
++      "resolved": "https://registry.npmjs.org/etag/-/etag-1.8.1.tgz",
++      "integrity": "sha512-aIL5Fx7mawVa300al2BnEE4iNvo1qETxLrPI/o05L7z6go7fCw1J6EQmbK4FmJ2AS7kgVF/KEZWufBfdClMcPg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/eventsource": {
++      "version": "3.0.7",
++      "resolved": "https://registry.npmjs.org/eventsource/-/eventsource-3.0.7.tgz",
++      "integrity": "sha512-CRT1WTyuQoD771GW56XEZFQ/ZoSfWid1alKGDYMmkt2yl8UXrVR4pspqWNEcqKvVIzg6PAltWjxcSSPrboA4iA==",
++      "license": "MIT",
++      "dependencies": {
++        "eventsource-parser": "^3.0.1"
++      },
++      "engines": {
++        "node": ">=18.0.0"
++      }
++    },
++    "node_modules/eventsource-parser": {
++      "version": "3.1.1",
++      "resolved": "https://registry.npmjs.org/eventsource-parser/-/eventsource-parser-3.1.1.tgz",
++      "integrity": "sha512-EKN1vKAMcZ8MlYMpaNuxN6R9yakzH6uajHcHVTqWJzvu5pWw9DyhbP35HH8MVBQ+dZjAfDxk+A8NiR9KWaXiyQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=18.0.0"
++      }
++    },
++    "node_modules/express": {
++      "version": "5.3.0",
++      "resolved": "https://registry.npmjs.org/express/-/express-5.3.0.tgz",
++      "integrity": "sha512-qCqy1xSoaugxOD4IVHb1ZWdkvCF2W3aE2okKouWj8VwJ+ztskSiXoBnCSJqfKT+cVPJhuJqe9YLbY425+Zh00g==",
++      "license": "MIT",
++      "dependencies": {
++        "accepts": "^2.0.0",
++        "body-parser": "^2.3.0",
++        "content-disposition": "^2.0.1",
++        "content-type": "^2.0.0",
++        "cookie": "^0.7.1",
++        "cookie-signature": "^1.2.1",
++        "debug": "^4.4.0",
++        "depd": "^2.0.0",
++        "encodeurl": "^2.0.0",
++        "escape-html": "^1.0.3",
++        "etag": "^1.8.1",
++        "finalhandler": "^2.1.0",
++        "fresh": "^2.0.0",
++        "http-errors": "^2.0.0",
++        "merge-descriptors": "^2.0.0",
++        "mime-types": "^3.0.0",
++        "on-finished": "^2.4.1",
++        "once": "^1.4.0",
++        "parseurl": "^1.3.3",
++        "proxy-addr": "^2.0.8",
++        "qs": "^6.16.0",
++        "range-parser": "^1.2.1",
++        "router": "^2.2.0",
++        "send": "^1.1.0",
++        "serve-static": "^2.2.0",
++        "statuses": "^2.0.1",
++        "type-is": "^2.1.0",
++        "vary": "^1.1.2"
++      },
++      "engines": {
++        "node": ">= 18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/express-rate-limit": {
++      "version": "8.7.5",
++      "resolved": "https://registry.npmjs.org/express-rate-limit/-/express-rate-limit-8.7.5.tgz",
++      "integrity": "sha512-wi+v38cx2EqD0JnhE/e74o5tFqKWUOAPFJIgyEiqJ8v2MNpoOAA3kI2hXYOI+YM+HE5yqbdAlVxm2GqOIeYOgA==",
++      "license": "MIT",
++      "dependencies": {
++        "debug": "^4.4.3",
++        "ip-address": "^10.2.0"
++      },
++      "engines": {
++        "node": ">= 16"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/express-rate-limit"
++      },
++      "peerDependencies": {
++        "express": ">= 4.11"
++      }
++    },
++    "node_modules/express/node_modules/content-type": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/content-type/-/content-type-2.1.0.tgz",
++      "integrity": "sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
+     "node_modules/fast-deep-equal": {
+       "version": "3.1.3",
+       "resolved": "https://registry.npmjs.org/fast-deep-equal/-/fast-deep-equal-3.1.3.tgz",
+       "integrity": "sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q==",
+-      "dev": true,
+       "license": "MIT"
+     },
+     "node_modules/fast-glob": {
+@@ -3820,6 +4181,22 @@
+       "dev": true,
+       "license": "MIT"
+     },
++    "node_modules/fast-uri": {
++      "version": "3.1.9",
++      "resolved": "https://registry.npmjs.org/fast-uri/-/fast-uri-3.1.9.tgz",
++      "integrity": "sha512-hS/0Wt3Ya043oKXs0sIxrMpKQITXhMLIrVAKKXi4gozGC9v7YRWVnXIZzjNPTO02M9BdxLCWqK1yRXgNziVyJQ==",
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/fastify"
++        },
++        {
++          "type": "opencollective",
++          "url": "https://opencollective.com/fastify"
++        }
++      ],
++      "license": "BSD-3-Clause"
++    },
+     "node_modules/fastq": {
+       "version": "1.20.3",
+       "resolved": "https://registry.npmjs.org/fastq/-/fastq-1.20.3.tgz",
+@@ -3856,6 +4233,27 @@
+         "node": ">=8"
+       }
+     },
++    "node_modules/finalhandler": {
++      "version": "2.1.1",
++      "resolved": "https://registry.npmjs.org/finalhandler/-/finalhandler-2.1.1.tgz",
++      "integrity": "sha512-S8KoZgRZN+a5rNwqTxlZZePjT/4cnm0ROV70LedRHZ0p8u9fRID0hJUZQpkKLzro8LfmC8sx23bY6tVNxv8pQA==",
++      "license": "MIT",
++      "dependencies": {
++        "debug": "^4.4.0",
++        "encodeurl": "^2.0.0",
++        "escape-html": "^1.0.3",
++        "on-finished": "^2.4.1",
++        "parseurl": "^1.3.3",
++        "statuses": "^2.0.1"
++      },
++      "engines": {
++        "node": ">= 18.0.0"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
+     "node_modules/find-up": {
+       "version": "5.0.0",
+       "resolved": "https://registry.npmjs.org/find-up/-/find-up-5.0.0.tgz",
+@@ -3910,11 +4308,28 @@
+         "url": "https://github.com/sponsors/ljharb"
+       }
+     },
++    "node_modules/forwarded": {
++      "version": "0.2.0",
++      "resolved": "https://registry.npmjs.org/forwarded/-/forwarded-0.2.0.tgz",
++      "integrity": "sha512-buRG0fpBtRHSTCOASe6hD258tEubFoRLb4ZNA6NxMVHNw2gOcwHo9wyablzMzOA5z9xA9L1KNjk/Nt6MT9aYow==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/fresh": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/fresh/-/fresh-2.0.0.tgz",
++      "integrity": "sha512-Rx/WycZ60HOaqLKAi6cHRKKI7zxWbJ31MhntmtwMoaTeF7XFH9hhBp8vITaMidfljRQ6eYWCKkaTK+ykVJHP2A==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
+     "node_modules/function-bind": {
+       "version": "1.1.2",
+       "resolved": "https://registry.npmjs.org/function-bind/-/function-bind-1.1.2.tgz",
+       "integrity": "sha512-7XHNxH7qX9xG5mIwxkhumTox/MIRNcOgDrxWsMt2pAr23WHp6MrRlN7FBSFpCpr+oVO0F744iUgR82nJMfG2SA==",
+-      "dev": true,
+       "license": "MIT",
+       "funding": {
+         "url": "https://github.com/sponsors/ljharb"
+@@ -3975,7 +4390,6 @@
+       "version": "1.3.0",
+       "resolved": "https://registry.npmjs.org/get-intrinsic/-/get-intrinsic-1.3.0.tgz",
+       "integrity": "sha512-9fSjSaos/fRIVIp+xSJlE6lfwhES7LNtKaCBIamHsjr2na1BiABJPo0mOjjz8GJDURarmCPGqaiVg5mfjb98CQ==",
+-      "dev": true,
+       "license": "MIT",
+       "dependencies": {
+         "call-bind-apply-helpers": "^1.0.2",
+@@ -4000,7 +4414,6 @@
+       "version": "1.0.1",
+       "resolved": "https://registry.npmjs.org/get-proto/-/get-proto-1.0.1.tgz",
+       "integrity": "sha512-sTSfBjoXBp89JvIKIefqw7U2CCebsc74kiY6awiGogKtoSGbgjYE/G/+l9sF3MWFPNc9IcoOC4ODfKHfxFmp0g==",
+-      "dev": true,
+       "license": "MIT",
+       "dependencies": {
+         "dunder-proto": "^1.0.1",
+@@ -4088,7 +4501,6 @@
+       "version": "1.2.0",
+       "resolved": "https://registry.npmjs.org/gopd/-/gopd-1.2.0.tgz",
+       "integrity": "sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg==",
+-      "dev": true,
+       "license": "MIT",
+       "engines": {
+         "node": ">= 0.4"
+@@ -4160,7 +4572,6 @@
+       "version": "1.1.0",
+       "resolved": "https://registry.npmjs.org/has-symbols/-/has-symbols-1.1.0.tgz",
+       "integrity": "sha512-1cDNdwJ2Jaohmb3sg4OmKaMBwuC48sYni5HUw2DvsC8LjGTLK9h+eb1X6RyuOHe4hT0ULCW68iomhjUoKUqlPQ==",
+-      "dev": true,
+       "license": "MIT",
+       "engines": {
+         "node": ">= 0.4"
+@@ -4189,7 +4600,6 @@
+       "version": "2.0.3",
+       "resolved": "https://registry.npmjs.org/hasown/-/hasown-2.0.3.tgz",
+       "integrity": "sha512-ej4AhfhfL2Q2zpMmLo7U1Uv9+PyhIZpgQLGT1F9miIGmiCJIoCgSmczFdrc97mWT4kVY72KA+WnnhJ5pghSvSg==",
+-      "dev": true,
+       "license": "MIT",
+       "dependencies": {
+         "function-bind": "^1.1.2"
+@@ -4215,6 +4625,51 @@
+         "hermes-estree": "0.25.1"
+       }
+     },
++    "node_modules/hono": {
++      "version": "4.13.19",
++      "resolved": "https://registry.npmjs.org/hono/-/hono-4.13.19.tgz",
++      "integrity": "sha512-KmXvQAXwcAHV+muzbIwoJ23niEB5nMoDVr9WcRkU8mvjUECm/1+7v4Jgp7P7a+H6MLFrh+vXrGonGrGS+RQfkA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=16.9.0"
++      }
++    },
++    "node_modules/http-errors": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/http-errors/-/http-errors-2.0.1.tgz",
++      "integrity": "sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ==",
++      "license": "MIT",
++      "dependencies": {
++        "depd": "~2.0.0",
++        "inherits": "~2.0.4",
++        "setprototypeof": "~1.2.0",
++        "statuses": "~2.0.2",
++        "toidentifier": "~1.0.1"
++      },
++      "engines": {
++        "node": ">= 0.8"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/iconv-lite": {
++      "version": "0.7.3",
++      "resolved": "https://registry.npmjs.org/iconv-lite/-/iconv-lite-0.7.3.tgz",
++      "integrity": "sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ==",
++      "license": "MIT",
++      "dependencies": {
++        "safer-buffer": ">= 2.1.2 < 3.0.0"
++      },
++      "engines": {
++        "node": ">=0.10.0"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
+     "node_modules/ignore": {
+       "version": "5.3.2",
+       "resolved": "https://registry.npmjs.org/ignore/-/ignore-5.3.2.tgz",
+@@ -4252,6 +4707,12 @@
+         "node": ">=0.8.19"
+       }
+     },
++    "node_modules/inherits": {
++      "version": "2.0.4",
++      "resolved": "https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz",
++      "integrity": "sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==",
++      "license": "ISC"
++    },
+     "node_modules/internal-slot": {
+       "version": "1.1.0",
+       "resolved": "https://registry.npmjs.org/internal-slot/-/internal-slot-1.1.0.tgz",
+@@ -4276,6 +4737,24 @@
+         "node": ">=12"
+       }
+     },
++    "node_modules/ip-address": {
++      "version": "10.7.6",
++      "resolved": "https://registry.npmjs.org/ip-address/-/ip-address-10.7.6.tgz",
++      "integrity": "sha512-00LYkM6byILa9eQIx6qoaXCM40xTLd56AZ4vyaPW3YTyb49VZYPo5xsiAq4tuQ54GH4R7gVdYScJ1B7B77PuTg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 12"
++      }
++    },
++    "node_modules/ipaddr.js": {
++      "version": "1.9.1",
++      "resolved": "https://registry.npmjs.org/ipaddr.js/-/ipaddr.js-1.9.1.tgz",
++      "integrity": "sha512-0KI/607xoxSToH7GjN1FfSbLoU0+btTicjsQSWQlh/hZykN8KpmMf7uYwPW3R+akZ6R/w18ZlXSHBYXiYUPO3g==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.10"
++      }
++    },
+     "node_modules/is-array-buffer": {
+       "version": "3.0.5",
+       "resolved": "https://registry.npmjs.org/is-array-buffer/-/is-array-buffer-3.0.5.tgz",
+@@ -4546,6 +5025,12 @@
+         "url": "https://github.com/sponsors/ljharb"
+       }
+     },
++    "node_modules/is-promise": {
++      "version": "4.0.0",
++      "resolved": "https://registry.npmjs.org/is-promise/-/is-promise-4.0.0.tgz",
++      "integrity": "sha512-hvpoI6korhJMnej285dSg6nu1+e6uxs7zG3BYAm5byqDsgJNWwxzM6z6iZiAgQR4TJ30JmBTOwqZUw3WlyH3AQ==",
++      "license": "MIT"
++    },
+     "node_modules/is-regex": {
+       "version": "1.2.1",
+       "resolved": "https://registry.npmjs.org/is-regex/-/is-regex-1.2.1.tgz",
+@@ -4702,7 +5187,6 @@
+       "version": "2.0.0",
+       "resolved": "https://registry.npmjs.org/isexe/-/isexe-2.0.0.tgz",
+       "integrity": "sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==",
+-      "dev": true,
+       "license": "ISC"
+     },
+     "node_modules/iterator.prototype": {
+@@ -4733,6 +5217,15 @@
+         "jiti": "lib/jiti-cli.mjs"
+       }
+     },
++    "node_modules/jose": {
++      "version": "6.2.18",
++      "resolved": "https://registry.npmjs.org/jose/-/jose-6.2.18.tgz",
++      "integrity": "sha512-doV4thUwgkrycJH4yLeqwTGIIZphHl+pk7CPReuMIhYhncmgzdko85MaCG4YQFTxqMFr1/oEH32tZuKKovcDEg==",
++      "license": "MIT",
++      "funding": {
++        "url": "https://github.com/sponsors/panva"
++      }
++    },
+     "node_modules/js-tokens": {
+       "version": "4.0.0",
+       "resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz",
+@@ -4790,6 +5283,12 @@
+       "dev": true,
+       "license": "MIT"
+     },
++    "node_modules/json-schema-typed": {
++      "version": "8.0.2",
++      "resolved": "https://registry.npmjs.org/json-schema-typed/-/json-schema-typed-8.0.2.tgz",
++      "integrity": "sha512-fQhoXdcvc3V28x7C7BMs4P5+kNlgUURe2jmUT1T//oBRMDrqy1QPelJimwZGo7Hg9VPV3EQV5Bnq4hbFy2vetA==",
++      "license": "BSD-2-Clause"
++    },
+     "node_modules/json-stable-stringify-without-jsonify": {
+       "version": "1.0.1",
+       "resolved": "https://registry.npmjs.org/json-stable-stringify-without-jsonify/-/json-stable-stringify-without-jsonify-1.0.1.tgz",
+@@ -5191,12 +5690,36 @@
+       "version": "1.1.0",
+       "resolved": "https://registry.npmjs.org/math-intrinsics/-/math-intrinsics-1.1.0.tgz",
+       "integrity": "sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==",
+-      "dev": true,
+       "license": "MIT",
+       "engines": {
+         "node": ">= 0.4"
+       }
+     },
++    "node_modules/media-typer": {
++      "version": "1.1.1",
++      "resolved": "https://registry.npmjs.org/media-typer/-/media-typer-1.1.1.tgz",
++      "integrity": "sha512-yz3xRaG20c6/BOzvYoDaGtPmGscs7YivItZEEqe6GbwNfHuxu9YNmvnEkMzKldAGY4/80pRcQRZSEnhquk9XuQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/merge-descriptors": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/merge-descriptors/-/merge-descriptors-2.0.0.tgz",
++      "integrity": "sha512-Snk314V5ayFLhp3fkUREub6WtjBfPdCPY1Ln8/8munuLuiYhsABgBVWsozAG+MWMbVEvcdcpbi9R7ww22l9Q3g==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=18"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
+     "node_modules/merge2": {
+       "version": "1.4.1",
+       "resolved": "https://registry.npmjs.org/merge2/-/merge2-1.4.1.tgz",
+@@ -5221,6 +5744,31 @@
+         "node": ">=8.6"
+       }
+     },
++    "node_modules/mime-db": {
++      "version": "1.54.0",
++      "resolved": "https://registry.npmjs.org/mime-db/-/mime-db-1.54.0.tgz",
++      "integrity": "sha512-aU5EJuIN2WDemCcAp2vFBfp/m4EAhWJnUNSSw0ixs7/kXbd6Pg64EmwJkNdFhB8aWt1sH2CTXrLxo/iAGV3oPQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/mime-types": {
++      "version": "3.0.2",
++      "resolved": "https://registry.npmjs.org/mime-types/-/mime-types-3.0.2.tgz",
++      "integrity": "sha512-Lbgzdk0h4juoQ9fCKXW4by0UJqj+nOOrI9MJ1sSj4nI8aI2eo1qmvQEie4VD1glsS250n15LsWsYtCugiStS5A==",
++      "license": "MIT",
++      "dependencies": {
++        "mime-db": "^1.54.0"
++      },
++      "engines": {
++        "node": ">=18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
+     "node_modules/minimatch": {
+       "version": "3.1.5",
+       "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-3.1.5.tgz",
+@@ -5248,7 +5796,6 @@
+       "version": "2.1.3",
+       "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz",
+       "integrity": "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==",
+-      "dev": true,
+       "license": "MIT"
+     },
+     "node_modules/nanoid": {
+@@ -5292,6 +5839,35 @@
+       "dev": true,
+       "license": "MIT"
+     },
++    "node_modules/negotiator": {
++      "version": "1.1.0",
++      "resolved": "https://registry.npmjs.org/negotiator/-/negotiator-1.1.0.tgz",
++      "integrity": "sha512-NMPBRMJgiQHjbd8phG3Vebdx4kZ1H121rbl5IkMqeOsahptB9BKo/d7oJ3zTXqTgagn2bWlNSXkh0QUGM31RYg==",
++      "license": "MIT",
++      "dependencies": {
++        "content-type": "^2.1.0"
++      },
++      "engines": {
++        "node": ">=18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/negotiator/node_modules/content-type": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/content-type/-/content-type-2.1.0.tgz",
++      "integrity": "sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
+     "node_modules/next": {
+       "version": "16.4.6",
+       "resolved": "https://registry.npmjs.org/next/-/next-16.4.6.tgz",
+@@ -5378,7 +5954,6 @@
+       "version": "4.1.1",
+       "resolved": "https://registry.npmjs.org/object-assign/-/object-assign-4.1.1.tgz",
+       "integrity": "sha512-rJgTQnkUnH1sFw8yT6VSU3zD3sWmu6sZhIseY8VX+GRu3P6F7Fu+JNDoXfklElbLJSnc3FUQHVe4cU5hj+BcUg==",
+-      "dev": true,
+       "license": "MIT",
+       "engines": {
+         "node": ">=0.10.0"
+@@ -5388,7 +5963,6 @@
+       "version": "1.13.4",
+       "resolved": "https://registry.npmjs.org/object-inspect/-/object-inspect-1.13.4.tgz",
+       "integrity": "sha512-W67iLl4J2EXEGTbfeHCffrjDfitvLANg0UlX3wFUUSTx92KXRFegMHUVgSqE+wvhAbi4WqjGg9czysTV2Epbew==",
+-      "dev": true,
+       "license": "MIT",
+       "engines": {
+         "node": ">= 0.4"
+@@ -5497,6 +6071,31 @@
+         "url": "https://github.com/sponsors/ljharb"
+       }
+     },
++    "node_modules/on-finished": {
++      "version": "2.4.2",
++      "resolved": "https://registry.npmjs.org/on-finished/-/on-finished-2.4.2.tgz",
++      "integrity": "sha512-ATWUv387i+nLD49EiDoOft5scf32Vsdz3ktrQJG9bi7jRFmaXTssvyvj1EmeKVVgvesbqUtvQQvaS2TpTukAZQ==",
++      "license": "MIT",
++      "dependencies": {
++        "ee-first": "1.1.1"
++      },
++      "engines": {
++        "node": ">= 0.8"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/once": {
++      "version": "1.4.0",
++      "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
++      "integrity": "sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==",
++      "license": "ISC",
++      "dependencies": {
++        "wrappy": "1"
++      }
++    },
+     "node_modules/optionator": {
+       "version": "0.9.4",
+       "resolved": "https://registry.npmjs.org/optionator/-/optionator-0.9.4.tgz",
+@@ -5578,6 +6177,15 @@
+         "node": ">=6"
+       }
+     },
++    "node_modules/parseurl": {
++      "version": "1.3.3",
++      "resolved": "https://registry.npmjs.org/parseurl/-/parseurl-1.3.3.tgz",
++      "integrity": "sha512-CiyeOxFT/JZyN5m0z9PfXw4SCBJ6Sygz1Dpl0wqjlhDEGGBP1GnsUVEL0p63hoG1fcj3fHynXi9NYO4nWOL+qQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
+     "node_modules/path-exists": {
+       "version": "4.0.0",
+       "resolved": "https://registry.npmjs.org/path-exists/-/path-exists-4.0.0.tgz",
+@@ -5592,7 +6200,6 @@
+       "version": "3.1.1",
+       "resolved": "https://registry.npmjs.org/path-key/-/path-key-3.1.1.tgz",
+       "integrity": "sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==",
+-      "dev": true,
+       "license": "MIT",
+       "engines": {
+         "node": ">=8"
+@@ -5605,6 +6212,16 @@
+       "dev": true,
+       "license": "MIT"
+     },
++    "node_modules/path-to-regexp": {
++      "version": "8.4.2",
++      "resolved": "https://registry.npmjs.org/path-to-regexp/-/path-to-regexp-8.4.2.tgz",
++      "integrity": "sha512-qRcuIdP69NPm4qbACK+aDogI5CBDMi1jKe0ry5rSQJz8JVLsC7jV8XpiJjGRLLol3N+R5ihGYcrPLTno6pAdBA==",
++      "license": "MIT",
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
+     "node_modules/picocolors": {
+       "version": "1.1.1",
+       "resolved": "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz",
+@@ -5624,6 +6241,15 @@
+         "url": "https://github.com/sponsors/jonschlinkert"
+       }
+     },
++    "node_modules/pkce-challenge": {
++      "version": "5.0.1",
++      "resolved": "https://registry.npmjs.org/pkce-challenge/-/pkce-challenge-5.0.1.tgz",
++      "integrity": "sha512-wQ0b/W4Fr01qtpHlqSqspcj3EhBvimsdh0KlHhH8HRZnMsEa0ea2fTULOXOS9ccQr3om+GcGRk4e+isrZWV8qQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=16.20.0"
++      }
++    },
+     "node_modules/possible-typed-array-names": {
+       "version": "1.1.0",
+       "resolved": "https://registry.npmjs.org/possible-typed-array-names/-/possible-typed-array-names-1.1.0.tgz",
+@@ -5684,6 +6310,23 @@
+         "react-is": "^16.13.1"
+       }
+     },
++    "node_modules/proxy-addr": {
++      "version": "2.0.8",
++      "resolved": "https://registry.npmjs.org/proxy-addr/-/proxy-addr-2.0.8.tgz",
++      "integrity": "sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==",
++      "license": "MIT",
++      "dependencies": {
++        "forwarded": "0.2.0",
++        "ipaddr.js": "1.9.1"
++      },
++      "engines": {
++        "node": ">= 0.10"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
+     "node_modules/punycode": {
+       "version": "2.3.1",
+       "resolved": "https://registry.npmjs.org/punycode/-/punycode-2.3.1.tgz",
+@@ -5694,6 +6337,22 @@
+         "node": ">=6"
+       }
+     },
++    "node_modules/qs": {
++      "version": "6.17.1",
++      "resolved": "https://registry.npmjs.org/qs/-/qs-6.17.1.tgz",
++      "integrity": "sha512-jd3COkaKVgGUW+ZHyEHCG9bH7RoaaiWuMgzsIBjUMVjLAaWGWpoUAVwljVvBHxRu/2qEHnadLGZrkutYUBPQJA==",
++      "license": "BSD-3-Clause",
++      "dependencies": {
++        "es-define-property": "^1.0.1",
++        "side-channel": "^1.1.1"
++      },
++      "engines": {
++        "node": ">=0.6"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
+     "node_modules/queue-microtask": {
+       "version": "1.2.3",
+       "resolved": "https://registry.npmjs.org/queue-microtask/-/queue-microtask-1.2.3.tgz",
+@@ -5715,6 +6374,34 @@
+       ],
+       "license": "MIT"
+     },
++    "node_modules/range-parser": {
++      "version": "1.3.0",
++      "resolved": "https://registry.npmjs.org/range-parser/-/range-parser-1.3.0.tgz",
++      "integrity": "sha512-hek2mFQpPuI4E1BBKrSto+BU3e3x4xuarsbiwr3+lf7p44juvFMV0XFWQAP3xUyqXA4RrXLIoaSUGbSt056ZMw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/raw-body": {
++      "version": "3.0.2",
++      "resolved": "https://registry.npmjs.org/raw-body/-/raw-body-3.0.2.tgz",
++      "integrity": "sha512-K5zQjDllxWkf7Z5xJdV0/B0WTNqx6vxG70zJE4N0kBs4LovmEYWJzQGxC9bS9RAKu3bgM40lrd5zoLJ12MQ5BA==",
++      "license": "MIT",
++      "dependencies": {
++        "bytes": "~3.1.2",
++        "http-errors": "~2.0.1",
++        "iconv-lite": "~0.7.0",
++        "unpipe": "~1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.10"
++      }
++    },
+     "node_modules/react": {
+       "version": "19.2.4",
+       "resolved": "https://registry.npmjs.org/react/-/react-19.2.4.tgz",
+@@ -5787,6 +6474,15 @@
+         "url": "https://github.com/sponsors/ljharb"
+       }
+     },
++    "node_modules/require-from-string": {
++      "version": "2.0.2",
++      "resolved": "https://registry.npmjs.org/require-from-string/-/require-from-string-2.0.2.tgz",
++      "integrity": "sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
+     "node_modules/resolve": {
+       "version": "2.0.0-next.6",
+       "resolved": "https://registry.npmjs.org/resolve/-/resolve-2.0.0-next.6.tgz",
+@@ -5842,6 +6538,26 @@
+         "node": ">=0.10.0"
+       }
+     },
++    "node_modules/router": {
++      "version": "2.3.0",
++      "resolved": "https://registry.npmjs.org/router/-/router-2.3.0.tgz",
++      "integrity": "sha512-bpowRfGjEPe8t9R6fJIzhwmyCGAXwKvxBUsgJm+bJukwdcWmUXbMo7p22w7aYmQBPQTUMNqMV39YX0kMou3z8w==",
++      "license": "MIT",
++      "dependencies": {
++        "debug": "^4.4.0",
++        "depd": "^2.0.0",
++        "is-promise": "^4.0.0",
++        "parseurl": "^1.3.3",
++        "path-to-regexp": "^8.0.0"
++      },
++      "engines": {
++        "node": ">= 18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
+     "node_modules/run-parallel": {
+       "version": "1.2.0",
+       "resolved": "https://registry.npmjs.org/run-parallel/-/run-parallel-1.2.0.tgz",
+@@ -5921,6 +6637,12 @@
+         "url": "https://github.com/sponsors/ljharb"
+       }
+     },
++    "node_modules/safer-buffer": {
++      "version": "2.1.2",
++      "resolved": "https://registry.npmjs.org/safer-buffer/-/safer-buffer-2.1.2.tgz",
++      "integrity": "sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==",
++      "license": "MIT"
++    },
+     "node_modules/scheduler": {
+       "version": "0.27.0",
+       "resolved": "https://registry.npmjs.org/scheduler/-/scheduler-0.27.0.tgz",
+@@ -5937,6 +6659,51 @@
+         "semver": "bin/semver.js"
+       }
+     },
++    "node_modules/send": {
++      "version": "1.2.1",
++      "resolved": "https://registry.npmjs.org/send/-/send-1.2.1.tgz",
++      "integrity": "sha512-1gnZf7DFcoIcajTjTwjwuDjzuz4PPcY2StKPlsGAQ1+YH20IRVrBaXSWmdjowTJ6u8Rc01PoYOGHXfP1mYcZNQ==",
++      "license": "MIT",
++      "dependencies": {
++        "debug": "^4.4.3",
++        "encodeurl": "^2.0.0",
++        "escape-html": "^1.0.3",
++        "etag": "^1.8.1",
++        "fresh": "^2.0.0",
++        "http-errors": "^2.0.1",
++        "mime-types": "^3.0.2",
++        "ms": "^2.1.3",
++        "on-finished": "^2.4.1",
++        "range-parser": "^1.2.1",
++        "statuses": "^2.0.2"
++      },
++      "engines": {
++        "node": ">= 18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/serve-static": {
++      "version": "2.2.1",
++      "resolved": "https://registry.npmjs.org/serve-static/-/serve-static-2.2.1.tgz",
++      "integrity": "sha512-xRXBn0pPqQTVQiC8wyQrKs2MOlX24zQ0POGaj0kultvoOCstBQM5yvOhAVSUwOMjQtTvsPWoNCHfPGwaaQJhTw==",
++      "license": "MIT",
++      "dependencies": {
++        "encodeurl": "^2.0.0",
++        "escape-html": "^1.0.3",
++        "parseurl": "^1.3.3",
++        "send": "^1.2.0"
++      },
++      "engines": {
++        "node": ">= 18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
+     "node_modules/set-function-length": {
+       "version": "1.2.2",
+       "resolved": "https://registry.npmjs.org/set-function-length/-/set-function-length-1.2.2.tgz",
+@@ -5986,6 +6753,12 @@
+         "node": ">= 0.4"
+       }
+     },
++    "node_modules/setprototypeof": {
++      "version": "1.2.0",
++      "resolved": "https://registry.npmjs.org/setprototypeof/-/setprototypeof-1.2.0.tgz",
++      "integrity": "sha512-E5LDX7Wrp85Kil5bhZv46j8jOeboKq5JMmYM3gVGdGH8xFpPWXUMsNrlODCrkoxMEeNi/XZIwuRvY4XNwYMJpw==",
++      "license": "ISC"
++    },
+     "node_modules/sharp": {
+       "version": "0.35.5",
+       "resolved": "https://registry.npmjs.org/sharp/-/sharp-0.35.5.tgz",
+@@ -6053,7 +6826,6 @@
+       "version": "2.0.0",
+       "resolved": "https://registry.npmjs.org/shebang-command/-/shebang-command-2.0.0.tgz",
+       "integrity": "sha512-kHxr2zZpYtdmrN1qDjrrX/Z1rR1kG8Dx+gkpK1G4eXmvXswmcE1hTWBWYUzlraYw1/yZp6YuDY77YtvbN0dmDA==",
+-      "dev": true,
+       "license": "MIT",
+       "dependencies": {
+         "shebang-regex": "^3.0.0"
+@@ -6066,22 +6838,20 @@
+       "version": "3.0.0",
+       "resolved": "https://registry.npmjs.org/shebang-regex/-/shebang-regex-3.0.0.tgz",
+       "integrity": "sha512-7++dFhtcx3353uBaq8DDR4NuxBetBzC7ZQOhmTQInHEd6bSrXdiEyzCvG07Z44UYdLShWUyXt5M/yhz8ekcb1A==",
+-      "dev": true,
+       "license": "MIT",
+       "engines": {
+         "node": ">=8"
+       }
+     },
+     "node_modules/side-channel": {
+-      "version": "1.1.0",
+-      "resolved": "https://registry.npmjs.org/side-channel/-/side-channel-1.1.0.tgz",
+-      "integrity": "sha512-ZX99e6tRweoUXqR+VBrslhda51Nh5MTQwou5tnUDgbtyM0dBgmhEDtWGP/xbKn6hqfPRHujUNwz5fy/wbbhnpw==",
+-      "dev": true,
++      "version": "1.1.1",
++      "resolved": "https://registry.npmjs.org/side-channel/-/side-channel-1.1.1.tgz",
++      "integrity": "sha512-6x6dK6zJdpTzF4sQeNYxwtvBzf6Eg4GtlesS94HOvTudUeyK2WXAaIfmDgsyslYrRBeFIlsi54AYsFGUuhmvrQ==",
+       "license": "MIT",
+       "dependencies": {
+         "es-errors": "^1.3.0",
+-        "object-inspect": "^1.13.3",
+-        "side-channel-list": "^1.0.0",
++        "object-inspect": "^1.13.4",
++        "side-channel-list": "^1.0.1",
+         "side-channel-map": "^1.0.1",
+         "side-channel-weakmap": "^1.0.2"
+       },
+@@ -6096,7 +6866,6 @@
+       "version": "1.0.1",
+       "resolved": "https://registry.npmjs.org/side-channel-list/-/side-channel-list-1.0.1.tgz",
+       "integrity": "sha512-mjn/0bi/oUURjc5Xl7IaWi/OJJJumuoJFQJfDDyO46+hBWsfaVM65TBHq2eoZBhzl9EchxOijpkbRC8SVBQU0w==",
+-      "dev": true,
+       "license": "MIT",
+       "dependencies": {
+         "es-errors": "^1.3.0",
+@@ -6113,7 +6882,6 @@
+       "version": "1.0.1",
+       "resolved": "https://registry.npmjs.org/side-channel-map/-/side-channel-map-1.0.1.tgz",
+       "integrity": "sha512-VCjCNfgMsby3tTdo02nbjtM/ewra6jPHmpThenkTYh8pG9ucZ/1P8So4u4FGBek/BjpOVsDCMoLA/iuBKIFXRA==",
+-      "dev": true,
+       "license": "MIT",
+       "dependencies": {
+         "call-bound": "^1.0.2",
+@@ -6132,7 +6900,6 @@
+       "version": "1.0.2",
+       "resolved": "https://registry.npmjs.org/side-channel-weakmap/-/side-channel-weakmap-1.0.2.tgz",
+       "integrity": "sha512-WPS/HvHQTYnHisLo9McqBHOJk2FkHO/tlpvldyrnem4aeQp4hai3gythswg6p01oSoTl58rcpiFAjF2br2Ak2A==",
+-      "dev": true,
+       "license": "MIT",
+       "dependencies": {
+         "call-bound": "^1.0.2",
+@@ -6183,6 +6950,15 @@
+       "dev": true,
+       "license": "MIT"
+     },
++    "node_modules/statuses": {
++      "version": "2.0.2",
++      "resolved": "https://registry.npmjs.org/statuses/-/statuses-2.0.2.tgz",
++      "integrity": "sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
+     "node_modules/stop-iteration-iterator": {
+       "version": "1.1.0",
+       "resolved": "https://registry.npmjs.org/stop-iteration-iterator/-/stop-iteration-iterator-1.1.0.tgz",
+@@ -6464,6 +7240,15 @@
+         "node": ">=8.0"
+       }
+     },
++    "node_modules/toidentifier": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/toidentifier/-/toidentifier-1.0.1.tgz",
++      "integrity": "sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.6"
++      }
++    },
+     "node_modules/topojson-client": {
+       "version": "3.1.0",
+       "resolved": "https://registry.npmjs.org/topojson-client/-/topojson-client-3.1.0.tgz",
+@@ -6536,6 +7321,37 @@
+         "node": ">= 0.8.0"
+       }
+     },
++    "node_modules/type-is": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/type-is/-/type-is-2.1.0.tgz",
++      "integrity": "sha512-faYHw0anBbc/kWF3zFTEnxSFOAGUX9GFbOBthvDdLsIlEoWOFOtS0zgCiQYwIskL9iGXZL3kAXD8OoZ4GmMATA==",
++      "license": "MIT",
++      "dependencies": {
++        "content-type": "^2.0.0",
++        "media-typer": "^1.1.0",
++        "mime-types": "^3.0.0"
++      },
++      "engines": {
++        "node": ">= 18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/type-is/node_modules/content-type": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/content-type/-/content-type-2.1.0.tgz",
++      "integrity": "sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=18"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/express"
++      }
++    },
+     "node_modules/typed-array-buffer": {
+       "version": "1.0.3",
+       "resolved": "https://registry.npmjs.org/typed-array-buffer/-/typed-array-buffer-1.0.3.tgz",
+@@ -6684,6 +7500,15 @@
+       "dev": true,
+       "license": "MIT"
+     },
++    "node_modules/unpipe": {
++      "version": "1.0.0",
++      "resolved": "https://registry.npmjs.org/unpipe/-/unpipe-1.0.0.tgz",
++      "integrity": "sha512-pjy2bYhSsufwWlKwPc+l3cN7+wuJlK6uz0YdJEOlQDbl6jo/YlPi4mb8agUkVC8BF7V8NuzeyPNqRksA3hztKQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
+     "node_modules/unrs-resolver": {
+       "version": "1.11.1",
+       "resolved": "https://registry.npmjs.org/unrs-resolver/-/unrs-resolver-1.11.1.tgz",
+@@ -6760,11 +7585,19 @@
+         "punycode": "^2.1.0"
+       }
+     },
++    "node_modules/vary": {
++      "version": "1.1.2",
++      "resolved": "https://registry.npmjs.org/vary/-/vary-1.1.2.tgz",
++      "integrity": "sha512-BNGbWLfd0eUPabhkXUVm0j8uuvREyTh5ovRa/dyow/BqAbZJyC+5fU+IzQOzmAKzYqYRAISoRhdQr3eIZ/PXqg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
+     "node_modules/which": {
+       "version": "2.0.2",
+       "resolved": "https://registry.npmjs.org/which/-/which-2.0.2.tgz",
+       "integrity": "sha512-BLI3Tl1TW3Pvl70l3yq3Y64i+awpwXqsGBYWkkqMtnbXgrMD+yj7rhW0kuEDxzJaYXGjEW5ogapKNMEKNMjibA==",
+-      "dev": true,
+       "license": "ISC",
+       "dependencies": {
+         "isexe": "^2.0.0"
+@@ -6875,6 +7708,12 @@
+         "node": ">=0.10.0"
+       }
+     },
++    "node_modules/wrappy": {
++      "version": "1.0.2",
++      "resolved": "https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz",
++      "integrity": "sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==",
++      "license": "ISC"
++    },
+     "node_modules/yallist": {
+       "version": "3.1.1",
+       "resolved": "https://registry.npmjs.org/yallist/-/yallist-3.1.1.tgz",
+@@ -6899,12 +7738,20 @@
+       "version": "4.6.7",
+       "resolved": "https://registry.npmjs.org/zod/-/zod-4.6.7.tgz",
+       "integrity": "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==",
+-      "dev": true,
+       "license": "MIT",
+       "funding": {
+         "url": "https://github.com/sponsors/colinhacks"
+       }
+     },
++    "node_modules/zod-to-json-schema": {
++      "version": "3.25.2",
++      "resolved": "https://registry.npmjs.org/zod-to-json-schema/-/zod-to-json-schema-3.25.2.tgz",
++      "integrity": "sha512-O/PgfnpT1xKSDeQYSCfRI5Gy3hPf91mKVDuYLUHZJMiDFptvP41MSnWofm8dnCm0256ZNfZIM7DSzuSMAFnjHA==",
++      "license": "ISC",
++      "peerDependencies": {
++        "zod": "^3.25.28 || ^4"
++      }
++    },
+     "node_modules/zod-validation-error": {
+       "version": "4.0.2",
+       "resolved": "https://registry.npmjs.org/zod-validation-error/-/zod-validation-error-4.0.2.tgz",
+diff --git a/package.json b/package.json
+index a93fa9f..bff162a 100644
+--- a/package.json
++++ b/package.json
+@@ -15,6 +15,7 @@
+   "dependencies": {
+     "@fontsource-variable/inter": "^5.3.0",
+     "@fontsource-variable/space-grotesk": "^5.3.0",
++    "@modelcontextprotocol/sdk": "^1.32.2",
+     "@upstash/redis": "^1.38.0",
+     "@vnedyalk0v/react19-simple-maps": "^2.0.7",
+     "chart.js": "^4.5.1",
+@@ -35,6 +36,7 @@
+     "eslint": "^9",
+     "eslint-config-next": "^16.4.6",
+     "tailwindcss": "^4",
+-    "typescript": "^5"
++    "typescript": "^5",
++    "zod": "^4.6.7"
+   }
+ }
+diff --git a/tests/coros-mcp.test.ts b/tests/coros-mcp.test.ts
+new file mode 100644
+index 0000000..7d964b9
+--- /dev/null
++++ b/tests/coros-mcp.test.ts
+@@ -0,0 +1,64 @@
++import assert from "node:assert/strict";
++import { createServer, type IncomingMessage, type Server } from "node:http";
++import type { AddressInfo } from "node:net";
++import test from "node:test";
++
++import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
++import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
++import { z } from "zod";
++
++// Servidor MCP local que imita o COROS: exige Bearer e responde queryTrainingSchedule em texto.
++async function startFakeCorosMcp(expectedToken: string) {
++  const seen: Array<Record<string, unknown>> = [];
++
++  const server: Server = createServer(async (req: IncomingMessage, res) => {
++    if (req.headers.authorization !== `Bearer ${expectedToken}`) {
++      res.writeHead(401, { "Content-Type": "application/json" }).end(JSON.stringify({ error: "invalid_token" }));
++      return;
++    }
++    const chunks: Buffer[] = [];
++    for await (const chunk of req) chunks.push(chunk as Buffer);
++    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
++
++    const mcp = new McpServer({ name: "fake-coros", version: "1.0.0" });
++    mcp.registerTool(
++      "queryTrainingSchedule",
++      { inputSchema: { startDate: z.string().optional(), endDate: z.string().optional() } },
++      async (args) => {
++        seen.push(args);
++        return { content: [{ type: "text", text: "Training Schedule\n========================\n\n2026-11-20\nRodagem\nDistance: 5.00 km" }] };
++      },
++    );
++    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
++    res.on("close", () => {
++      void transport.close();
++      void mcp.close();
++    });
++    await mcp.connect(transport);
++    await transport.handleRequest(req, res, body);
++  });
++
++  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
++  const { port } = server.address() as AddressInfo;
++  return { url: `http://127.0.0.1:${port}/mcp`, seen, close: () => new Promise((r) => server.close(r)) };
++}
++
++test("cliente MCP chama a ferramenta com o token e devolve o texto", async () => {
++  const fake = await startFakeCorosMcp("token-bom");
++  process.env.COROS_MCP_URL = fake.url;
++  try {
++    // Importa depois de definir a URL: o módulo lê COROS_MCP_URL ao carregar.
++    const { callCorosToolWithToken } = await import("../app/lib/coros-mcp");
++    const text = await callCorosToolWithToken("token-bom", "queryTrainingSchedule", { startDate: "20261116", endDate: "20261122" });
++    assert.match(text, /^Training Schedule/);
++    assert.deepEqual(fake.seen, [{ startDate: "20261116", endDate: "20261122" }]);
++
++    await assert.rejects(callCorosToolWithToken("token-ruim", "queryTrainingSchedule", {}), (error: unknown) => {
++      assert.equal((error as { code?: number }).code, 401);
++      return true;
++    });
++  } finally {
++    delete process.env.COROS_MCP_URL;
++    await fake.close();
++  }
++});
+diff --git a/tests/coros-oauth.test.ts b/tests/coros-oauth.test.ts
+new file mode 100644
+index 0000000..d3d86e8
+--- /dev/null
++++ b/tests/coros-oauth.test.ts
+@@ -0,0 +1,122 @@
++import assert from "node:assert/strict";
++import { createHash } from "node:crypto";
++import test from "node:test";
++
++import {
++  createPkcePair,
++  finishCorosAuthorization,
++  getCorosAccessToken,
++  startCorosAuthorization,
++  type CorosOAuthState,
++  type CorosOAuthStore,
++} from "../app/lib/coros-oauth";
++
++function memoryStore(initial: CorosOAuthState = {}): CorosOAuthStore & { state: CorosOAuthState } {
++  const store = {
++    state: initial,
++    async read() {
++      return structuredClone(store.state);
++    },
++    async write(next: CorosOAuthState) {
++      store.state = structuredClone(next);
++    },
++  };
++  return store;
++}
++
++type Call = { url: string; method: string; body: string };
++
++// Servidor COROS simulado, com os mesmos metadados publicados em mcp.coros.com.
++function fakeCoros() {
++  const calls: Call[] = [];
++  let tokenCount = 0;
++  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
++    const url = String(input);
++    const body = init?.body ? String(init.body) : "";
++    calls.push({ url, method: init?.method ?? "GET", body });
++    const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200 });
++
++    if (url === "https://mcp.coros.com/.well-known/oauth-protected-resource") {
++      return json({ resource: "https://mcpus.coros.com", authorization_servers: ["https://mcpus.coros.com"] });
++    }
++    if (url === "https://mcpus.coros.com/.well-known/oauth-authorization-server") {
++      return json({
++        issuer: "https://mcpus.coros.com",
++        authorization_endpoint: "https://mcpus.coros.com/oauth2/authorize",
++        token_endpoint: "https://mcpus.coros.com/oauth2/token",
++        registration_endpoint: "https://mcpus.coros.com/connect/register",
++        revocation_endpoint: "https://mcpus.coros.com/oauth2/revoke",
++        code_challenge_methods_supported: ["S256"],
++      });
++    }
++    if (url === "https://mcpus.coros.com/connect/register") return json({ client_id: "cli-123" });
++    if (url === "https://mcpus.coros.com/oauth2/token") {
++      tokenCount += 1;
++      return json({ access_token: `at-${tokenCount}`, refresh_token: `rt-${tokenCount}`, expires_in: 3600 });
++    }
++    return new Response("not found", { status: 404 });
++  }) as typeof fetch;
++  return { fetchImpl, calls };
++}
++
++test("PKCE: o desafio é o SHA-256 do verificador em base64url", () => {
++  const { verifier, challenge } = createPkcePair();
++  const expected = createHash("sha256").update(verifier).digest("base64url");
++  assert.equal(challenge, expected);
++  assert.match(verifier, /^[A-Za-z0-9_-]{43}$/);
++});
++
++test("login completo: registro do app, URL de autorização e troca do código", async () => {
++  const store = memoryStore();
++  const { fetchImpl, calls } = fakeCoros();
++  const redirect = "https://stravadorafa.vercel.app/api/auth/coros/callback";
++
++  const start = await startCorosAuthorization(redirect, { store, fetchImpl });
++  const url = new URL(start.url);
++  assert.equal(url.origin + url.pathname, "https://mcpus.coros.com/oauth2/authorize");
++  assert.equal(url.searchParams.get("client_id"), "cli-123");
++  assert.equal(url.searchParams.get("redirect_uri"), redirect);
++  assert.equal(url.searchParams.get("code_challenge_method"), "S256");
++  assert.equal(url.searchParams.get("state"), start.state);
++  assert.equal(url.searchParams.get("resource"), "https://mcpus.coros.com");
++  assert.match(url.searchParams.get("scope") ?? "", /offline_access/);
++
++  const register = calls.find((call) => call.url.endsWith("/connect/register"));
++  assert.deepEqual(JSON.parse(register?.body ?? "{}").redirect_uris, [redirect]);
++
++  await finishCorosAuthorization("code-abc", start.verifier, { store, fetchImpl });
++  const tokenCall = new URLSearchParams(calls.at(-1)?.body);
++  assert.equal(tokenCall.get("grant_type"), "authorization_code");
++  assert.equal(tokenCall.get("code_verifier"), start.verifier);
++  assert.equal(store.state.tokens?.accessToken, "at-1");
++  assert.equal(store.state.tokens?.refreshToken, "rt-1");
++
++  // Segundo login com o mesmo endereço reaproveita o app já registrado.
++  await startCorosAuthorization(redirect, { store, fetchImpl });
++  assert.equal(calls.filter((call) => call.url.endsWith("/connect/register")).length, 1);
++});
++
++test("token perto de vencer é renovado com o refresh token", async () => {
++  const { fetchImpl, calls } = fakeCoros();
++  const base: CorosOAuthState = {
++    server: {
++      resource: "https://mcpus.coros.com",
++      issuer: "https://mcpus.coros.com",
++      authorizationEndpoint: "https://mcpus.coros.com/oauth2/authorize",
++      tokenEndpoint: "https://mcpus.coros.com/oauth2/token",
++      registrationEndpoint: "https://mcpus.coros.com/connect/register",
++    },
++    client: { clientId: "cli-123", redirectUri: "https://x/api/auth/coros/callback" },
++  };
++
++  const fresh = memoryStore({ ...base, tokens: { accessToken: "ok", refreshToken: "rt-0", expiresAt: Date.now() / 1000 + 3600 } });
++  assert.equal(await getCorosAccessToken({ store: fresh, fetchImpl }), "ok");
++  assert.equal(calls.length, 0);
++
++  const expiring = memoryStore({ ...base, tokens: { accessToken: "old", refreshToken: "rt-0", expiresAt: Date.now() / 1000 + 10 } });
++  assert.equal(await getCorosAccessToken({ store: expiring, fetchImpl }), "at-1");
++  assert.equal(new URLSearchParams(calls[0].body).get("refresh_token"), "rt-0");
++  assert.equal(expiring.state.tokens?.refreshToken, "rt-1");
++
++  assert.equal(await getCorosAccessToken({ store: memoryStore(base), fetchImpl }), null);
++});
+diff --git a/tests/coros-sync.test.ts b/tests/coros-sync.test.ts
+new file mode 100644
+index 0000000..1e41e92
+--- /dev/null
++++ b/tests/coros-sync.test.ts
+@@ -0,0 +1,111 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++
++import { getCorosSyncRange, looksLikeCorosSchedule, syncCorosSchedule } from "../app/lib/coros-sync";
++import type { StructuredPlannedWorkout, StructuredPlannedWorkoutRangeResult } from "../app/lib/planned-workout";
++
++// Formato da resposta de queryTrainingSchedule (IDs trocados).
++const SCHEDULE = `Training Schedule
++========================
++
++2026-11-17
++17/11 Ter - Corrida Longo 8,50 Km
++Plan ID: 1
++idInPlan: 1
++Distance: 8.50 km
++Estimated Time: 48:53
++Load: 73 TL
++
++2026-11-19
++19/11 Qui - Corrida Fartlek 8,90 - 11,33 Km
++Plan ID: 1
++idInPlan: 2
++Distance: 9.97 km
++Estimated Time: 57:00
++Load: 86 TL
++
++2026-11-22
++22/11 Dom - Corrida Continuo
++Plan ID: 1
++idInPlan: 3
++Distance: 15.58 km
++Estimated Time: 1:20:00
++Load: 160 TL
++
++Use Plan ID with queryTrainingPlanDetails before updateTrainingPlan. Do not show Plan ID or idInPlan to the user.`;
++
++function saved(date: string, source: StructuredPlannedWorkout["source"]): StructuredPlannedWorkoutRangeResult {
++  return {
++    date,
++    key: `planned-workout:${date}`,
++    source: "redis",
++    sourceLabel: "Upstash",
++    redisConfigured: true,
++    data: { date, source, title: "x", type: "rodagem", distanceKm: 5, durationMin: 30, steps: [], importedAt: "" },
++  };
++}
++
++test("janela vai de duas segundas atrás até cinco semanas à frente", () => {
++  assert.deepEqual(getCorosSyncRange("2026-11-19"), { start: "2026-11-02", end: "2026-12-24" });
++  assert.deepEqual(getCorosSyncRange("2026-11-16"), { start: "2026-11-02", end: "2026-12-21" });
++});
++
++test("sincronização grava a agenda, apaga o que sumiu do COROS e preserva o resto", async () => {
++  const calls: Array<[string, Record<string, unknown>]> = [];
++  const savedWorkouts: StructuredPlannedWorkout[] = [];
++  const removed: string[] = [];
++
++  const result = await syncCorosSchedule("2026-11-19", {
++    callTool: async (name, args) => {
++      calls.push([name, args]);
++      return SCHEDULE;
++    },
++    save: async (workout) => savedWorkouts.push(workout),
++    listSaved: async () => [
++      saved("2026-11-17", "coros"), // continua no COROS
++      saved("2026-11-18", "coros"), // apagado no COROS → sai
++      saved("2026-11-20", "manual"), // manual → fica
++      saved("2026-10-01", "coros"), // fora da janela → fica
++    ],
++    remove: async (date) => removed.push(date),
++  });
++
++  assert.deepEqual(calls, [["queryTrainingSchedule", { startDate: "20261102", endDate: "20261224" }]]);
++  assert.deepEqual(savedWorkouts.map((w) => [w.date, w.distanceKm, w.source]), [
++    ["2026-11-17", 8.5, "coros"],
++    ["2026-11-19", 9.97, "coros"],
++    ["2026-11-22", 15.58, "coros"],
++  ]);
++  assert.equal(savedWorkouts[2].durationMin, 80);
++  assert.deepEqual(removed, ["2026-11-18"]);
++  assert.deepEqual(result, { range: { start: "2026-11-02", end: "2026-12-24" }, saved: 3, removed: 1 });
++});
++
++test("resposta estranha do COROS não apaga nada", async () => {
++  let removedSomething = false;
++  await assert.rejects(
++    syncCorosSchedule("2026-11-19", {
++      callTool: async () => "Unauthorized",
++      save: async () => undefined,
++      listSaved: async () => [saved("2026-11-18", "coros")],
++      remove: async () => {
++        removedSomething = true;
++      },
++    }),
++    /Resposta inesperada/,
++  );
++  assert.equal(removedSomething, false);
++  assert.equal(looksLikeCorosSchedule("Training Schedule\n===\n"), true);
++});
++
++test("agenda vazia apaga os treinos do COROS da janela", async () => {
++  const removed: string[] = [];
++  const result = await syncCorosSchedule("2026-11-19", {
++    callTool: async () => "Training Schedule\n========================\n\nNo workouts scheduled.",
++    save: async () => undefined,
++    listSaved: async () => [saved("2026-11-20", "coros")],
++    remove: async (date) => removed.push(date),
++  });
++  assert.deepEqual(removed, ["2026-11-20"]);
++  assert.equal(result.saved, 0);
++});
+diff --git a/vercel.json b/vercel.json
+new file mode 100644
+index 0000000..dcd5ddf
+--- /dev/null
++++ b/vercel.json
+@@ -0,0 +1,4 @@
++{
++  "$schema": "https://openapi.vercel.sh/vercel.json",
++  "crons": [{ "path": "/api/coros/sync", "schedule": "0 8 * * *" }]
++}

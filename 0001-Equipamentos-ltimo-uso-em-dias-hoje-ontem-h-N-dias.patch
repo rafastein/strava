@@ -1,0 +1,108 @@
+From fd5922921fb13fde781fcf11ea49087099837b7c Mon Sep 17 00:00:00 2001
+From: Rafael Cabral <rafastein@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 09:31:48 -0300
+Subject: [PATCH] =?UTF-8?q?Equipamentos:=20=C3=BAltimo=20uso=20em=20dias?=
+ =?UTF-8?q?=20(hoje,=20ontem,=20h=C3=A1=20N=20dias)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+A data exata continua no tooltip.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015Cz8kFsQbww5Tg8rYYBjCW
+---
+ app/equipamentos/page.tsx     | 11 +++++++++--
+ app/lib/format.ts             | 16 ++++++++++++++++
+ tests/format-last-use.test.ts | 12 ++++++++++++
+ 3 files changed, 37 insertions(+), 2 deletions(-)
+ create mode 100644 tests/format-last-use.test.ts
+
+diff --git a/app/equipamentos/page.tsx b/app/equipamentos/page.tsx
+index ad684ed..921a753 100644
+--- a/app/equipamentos/page.tsx
++++ b/app/equipamentos/page.tsx
+@@ -23,7 +23,7 @@ import {
+   getEquipmentPurchaseMetadata,
+ } from "../lib/equipment-metadata";
+ import { getBRDateKey } from "../lib/date-utils";
+-import { formatDayMonth, formatKm, formatNumber } from "../lib/format";
++import { formatDayMonth, formatKm, formatLastUse, formatNumber } from "../lib/format";
+ import { sortEquipmentByName } from "../lib/equipment-sort";
+ import { formatLongRunPace } from "../lib/strava-long-runs";
+ import { getStructuredPlannedWorkout } from "../lib/planned-workout";
+@@ -164,6 +164,7 @@ function getRecommendationAlternatives(
+ }
+ 
+ export default async function EquipamentosPage() {
++  const todayKey = getBRDateKey(new Date().toISOString());
+   const [activities, athleteGear, structuredWorkoutResult] = await Promise.all([
+     getActivities(),
+     getAthleteGear(),
+@@ -225,6 +226,7 @@ export default async function EquipamentosPage() {
+                     const wear = getWearStatus(gear.totalKm, gear.maxKm);
+                     const purchase = getEquipmentPurchaseMetadata(gear.name);
+                     const lastUseKey = gear.lastUse ? getBRDateKey(gear.lastUse) : "";
++                    const lastUseLabel = lastUseKey ? formatLastUse(lastUseKey, todayKey) : "";
+ 
+                     return (
+                       <details key={gear.gearId} className="ui-acc">
+@@ -237,7 +239,12 @@ export default async function EquipamentosPage() {
+                             </span>
+                             <span className="ui-muted" style={{ fontSize: 12 }}>
+                               <span style={{ color: wear.color, fontWeight: 600 }}>{wear.label}</span>
+-                              {lastUseKey ? ` · último uso ${formatDayMonth(lastUseKey)}` : ""}
++                              {lastUseLabel ? (
++                                <>
++                                  {" · "}
++                                  <time dateTime={lastUseKey} title={formatDayMonth(lastUseKey)}>{lastUseLabel}</time>
++                                </>
++                              ) : null}
+                             </span>
+                           </span>
+                           <span className="ui-row__side">
+diff --git a/app/lib/format.ts b/app/lib/format.ts
+index 9965566..c470465 100644
+--- a/app/lib/format.ts
++++ b/app/lib/format.ts
+@@ -93,3 +93,19 @@ export function formatDateRangeShort(startKey: string, endKey: string): string {
+     ? `${start.day}–${end.day} ${end.month}`
+     : `${start.day} ${start.month} – ${end.day} ${end.month}`;
+ }
++
++/**
++ * "último uso hoje", "último uso ontem", "último uso há 23 dias".
++ * Chaves no formato AAAA-MM-DD, já no fuso de Brasília.
++ */
++export function formatLastUse(lastUseKey: string, todayKey: string) {
++  const match = (key: string) => /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
++  const last = match(lastUseKey);
++  const today = match(todayKey);
++  if (!last || !today) return "";
++  const toUtc = (m: RegExpExecArray) => Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
++  const days = Math.round((toUtc(today) - toUtc(last)) / 86_400_000);
++  if (days <= 0) return "último uso hoje";
++  if (days === 1) return "último uso ontem";
++  return `último uso há ${days} dias`;
++}
+diff --git a/tests/format-last-use.test.ts b/tests/format-last-use.test.ts
+new file mode 100644
+index 0000000..1b14a47
+--- /dev/null
++++ b/tests/format-last-use.test.ts
+@@ -0,0 +1,12 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++import { formatLastUse } from "../app/lib/format";
++
++test("último uso em dias corridos", () => {
++  assert.equal(formatLastUse("2026-12-10", "2026-12-10"), "último uso hoje");
++  assert.equal(formatLastUse("2026-12-09", "2026-12-10"), "último uso ontem");
++  assert.equal(formatLastUse("2026-11-17", "2026-12-10"), "último uso há 23 dias");
++  assert.equal(formatLastUse("2026-06-17", "2026-12-10"), "último uso há 176 dias");
++  assert.equal(formatLastUse("2025-12-31", "2026-01-01"), "último uso ontem");
++  assert.equal(formatLastUse("", "2026-12-10"), "");
++});
+-- 
+2.43.0
+

@@ -1,0 +1,160 @@
+diff --git a/app/components/CapitalsBrazilMap.tsx b/app/components/CapitalsBrazilMap.tsx
+index daba048..844f2a2 100644
+--- a/app/components/CapitalsBrazilMap.tsx
++++ b/app/components/CapitalsBrazilMap.tsx
+@@ -1,7 +1,7 @@
+ /* eslint-disable @typescript-eslint/no-explicit-any */
+ "use client";
+ 
+-import { useEffect, useMemo, useState } from "react";
++import { useEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent } from "react";
+ import {
+   ComposableMap,
+   Geographies,
+@@ -117,16 +117,87 @@ function getHoverFill(status?: CapitalStatus) {
+   return "#222832";
+ }
+ 
+-function getStatusLabel(status: CapitalStatus) {
+-  if (status === "completed") return "Concluída";
+-  if (status === "next") return "Próxima";
+-  return "Pendente";
++/** Linhas do cartão: concluída → prova, data e tempo; planejada → prova e data; pendente → só o aviso. */
++function getTooltipLines(item: CapitalMapItem | null, name: string) {
++  if (!item) return [name, "Sem dados"];
++  const title = `${item.city} · ${item.state}`;
++  if (item.status === "completed") {
++    return [
++      title,
++      item.raceLabel,
++      item.dateLabel,
++      item.time ? `${item.time}${item.pace ? ` · ${item.pace}` : ""}` : null,
++    ].filter((line): line is string => Boolean(line));
++  }
++  if (item.status === "next") {
++    return [title, item.raceLabel, `Planejada · ${item.dateLabel}`];
++  }
++  return [title, "Ainda sem prova"];
++}
++
++function MapTooltip({
++  hovered,
++}: {
++  hovered: { item: CapitalMapItem | null; name: string; x: number; y: number; width: number };
++}) {
++  const [title, ...rest] = getTooltipLines(hovered.item, hovered.name);
++  const status = hovered.item?.status;
++  // Abre para o lado com mais espaço, para não sair do quadro.
++  const toLeft = hovered.x > hovered.width / 2;
++  const color = status === "completed" ? "#10b981" : status === "next" ? "#f5a623" : "#9ba1a9";
++
++  return (
++    <div
++      aria-hidden="true"
++      style={{
++        position: "absolute",
++        left: hovered.x,
++        top: hovered.y,
++        transform: `translate(${toLeft ? "calc(-100% - 14px)" : "14px"}, -50%)`,
++        pointerEvents: "none",
++        zIndex: 5,
++        minWidth: 170,
++        maxWidth: 240,
++        padding: "10px 12px",
++        borderRadius: 12,
++        border: `1px solid ${color}55`,
++        background: "rgba(23,25,28,0.96)",
++        boxShadow: "0 10px 30px rgba(0,0,0,0.45)",
++        fontSize: 13,
++        lineHeight: 1.45,
++        color: "#c9cdd3",
++      }}
++    >
++      <p style={{ fontWeight: 600, color: "#f2f3f5" }}>
++        <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 999, background: color, marginRight: 6 }} />
++        {title}
++      </p>
++      {rest.map((line) => (
++        <p key={line}>{line}</p>
++      ))}
++      {status === "completed" ? <p style={{ marginTop: 4, fontSize: 12, color: "#9ba1a9" }}>Clique para ver a foto</p> : null}
++    </div>
++  );
+ }
+ 
+ export default function CapitalsBrazilMap({ items }: Props) {
+   const [geographyData, setGeographyData] = useState<any>(null);
+   const [loadError, setLoadError] = useState<string | null>(null);
+   const [selectedItem, setSelectedItem] = useState<CapitalMapItem | null>(null);
++  const [hovered, setHovered] = useState<{ item: CapitalMapItem | null; name: string; x: number; y: number; width: number } | null>(null);
++  const frameRef = useRef<HTMLDivElement>(null);
++
++  // Posição do cartão em relação ao quadro do mapa, a partir do mouse ou do estado focado.
++  function showTooltip(item: CapitalMapItem | null, name: string, clientX: number, clientY: number) {
++    const rect = frameRef.current?.getBoundingClientRect();
++    if (!rect) return;
++    setHovered({ item, name, x: clientX - rect.left, y: clientY - rect.top, width: rect.width });
++  }
++
++  function showTooltipFromFocus(item: CapitalMapItem | null, name: string, event: FocusEvent<SVGPathElement>) {
++    const box = event.currentTarget.getBoundingClientRect();
++    showTooltip(item, name, box.left + box.width / 2, box.top + box.height / 2);
++  }
+ 
+   const itemsByKey = useMemo(() => {
+     const map = new Map<string, CapitalMapItem>();
+@@ -387,7 +458,7 @@ export default function CapitalsBrazilMap({ items }: Props) {
+       </div>
+ 
+       <div className="capitals-brazil-map-grid">
+-        <div className="capitals-brazil-map-frame">
++        <div className="capitals-brazil-map-frame" ref={frameRef} onMouseLeave={() => setHovered(null)}>
+           {loadError ? (
+             <div
+               className="flex h-[420px] items-center justify-center text-sm"
+@@ -419,6 +490,7 @@ export default function CapitalsBrazilMap({ items }: Props) {
+                     const { sigla, nome, rawSigla, rawNome } = getStateKeys(geo);
+                     const item = itemsByKey.get(sigla) ?? itemsByKey.get(nome);
+                     const highlight = item?.status !== "locked";
++                    const stateName = item ? item.city : rawNome || rawSigla;
+ 
+                     return (
+                       <Geography
+@@ -440,8 +512,13 @@ export default function CapitalsBrazilMap({ items }: Props) {
+                             setSelectedItem(item);
+                           }
+                         }}
++                        onMouseEnter={(event: MouseEvent<SVGPathElement>) => showTooltip(item ?? null, stateName, event.clientX, event.clientY)}
++                        onMouseMove={(event: MouseEvent<SVGPathElement>) => showTooltip(item ?? null, stateName, event.clientX, event.clientY)}
++                        onFocus={(event: FocusEvent<SVGPathElement>) => showTooltipFromFocus(item ?? null, stateName, event)}
++                        onBlur={() => setHovered(null)}
++                        aria-label={getTooltipLines(item ?? null, stateName).join(", ")}
+                         role={item?.status === "completed" ? "button" : undefined}
+-                        tabIndex={item?.status === "completed" ? 0 : undefined}
++                        tabIndex={item && item.status !== "locked" ? 0 : undefined}
+                         style={{
+                           default: {
+                             outline: "none",
+@@ -461,13 +538,6 @@ export default function CapitalsBrazilMap({ items }: Props) {
+                           pressed: { outline: "none" },
+                         }}
+                       >
+-                        <title>
+-                          {item
+-                            ? `${item.city} (${item.state}) · ${getStatusLabel(item.status)} · ${item.dateLabel}${
+-                                item.time ? ` · ${item.time} · ${item.pace ?? ""}` : ""
+-                              }`
+-                            : `${rawNome || rawSigla}: sem dados`}
+-                        </title>
+                       </Geography>
+                     );
+                   })
+@@ -476,6 +546,8 @@ export default function CapitalsBrazilMap({ items }: Props) {
+             </ComposableMap>
+           )}
+ 
++          {hovered ? <MapTooltip hovered={hovered} /> : null}
++
+           {selectedItem && (
+             <MapPhotoOverlay
+               item={selectedItem}

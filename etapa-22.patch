@@ -1,0 +1,114 @@
+diff --git a/app/lib/coros-sync.ts b/app/lib/coros-sync.ts
+index e039194..9486a2b 100644
+--- a/app/lib/coros-sync.ts
++++ b/app/lib/coros-sync.ts
+@@ -58,6 +58,28 @@ function toCorosDate(dateKey: string) {
+   return dateKey.replaceAll("-", "");
+ }
+ 
++/**
++ * O MCP do COROS devolve a agenda como string JSON: entre aspas e com "\n" escrito.
++ * Desembrulha para texto com quebras de linha de verdade.
++ */
++export function decodeCorosToolText(text: string) {
++  let decoded = text.trim();
++  for (let i = 0; i < 2 && decoded.startsWith('"') && decoded.endsWith('"'); i += 1) {
++    try {
++      const parsed: unknown = JSON.parse(decoded);
++      if (typeof parsed !== "string") break;
++      decoded = parsed.trim();
++    } catch {
++      break;
++    }
++  }
++  // Ainda com "\n" escrito e nenhuma quebra real: troca pelas quebras.
++  if (!/\r?\n/.test(decoded) && decoded.includes("\\n")) {
++    decoded = decoded.replaceAll("\\r\\n", "\n").replaceAll("\\n", "\n").replaceAll('\\"', '"');
++  }
++  return decoded;
++}
++
+ /** A resposta tem cara de agenda do COROS? Sem isso, nada é apagado. */
+ export function looksLikeCorosSchedule(text: string) {
+   return /training schedule/i.test(text);
+@@ -65,10 +87,12 @@ export function looksLikeCorosSchedule(text: string) {
+ 
+ export async function syncCorosSchedule(todayKey: string, deps: CorosSyncDeps) {
+   const range = getCorosSyncRange(todayKey);
+-  const text = await deps.callTool("queryTrainingSchedule", {
+-    startDate: toCorosDate(range.start),
+-    endDate: toCorosDate(range.end),
+-  });
++  const text = decodeCorosToolText(
++    await deps.callTool("queryTrainingSchedule", {
++      startDate: toCorosDate(range.start),
++      endDate: toCorosDate(range.end),
++    }),
++  );
+ 
+   if (!looksLikeCorosSchedule(text)) {
+     throw new Error(`Resposta inesperada do COROS: ${text.slice(0, 160) || "vazia"}`);
+@@ -77,6 +101,12 @@ export async function syncCorosSchedule(todayKey: string, deps: CorosSyncDeps) {
+   const workouts = buildCorosScheduleWorkouts({ text }).filter(
+     (workout) => workout.date >= range.start && workout.date <= range.end,
+   );
++
++  // Datas na resposta, mas nenhum treino lido: formato mudou. Não grava nem apaga nada.
++  const datesInText = text.match(/^\d{4}-\d{2}-\d{2}$/gm)?.length ?? 0;
++  if (workouts.length === 0 && (datesInText > 0 || /Distance:/i.test(text))) {
++    throw new Error(`O COROS mandou ${datesInText} dias com treino, mas nenhum foi lido. O formato da resposta mudou.`);
++  }
+   const newDates = new Set(workouts.map((workout) => workout.date));
+ 
+   for (const workout of workouts) await deps.save(workout);
+diff --git a/tests/coros-sync.test.ts b/tests/coros-sync.test.ts
+index 1e41e92..0924449 100644
+--- a/tests/coros-sync.test.ts
++++ b/tests/coros-sync.test.ts
+@@ -1,7 +1,7 @@
+ import assert from "node:assert/strict";
+ import test from "node:test";
+ 
+-import { getCorosSyncRange, looksLikeCorosSchedule, syncCorosSchedule } from "../app/lib/coros-sync";
++import { decodeCorosToolText, getCorosSyncRange, looksLikeCorosSchedule, syncCorosSchedule } from "../app/lib/coros-sync";
+ import type { StructuredPlannedWorkout, StructuredPlannedWorkoutRangeResult } from "../app/lib/planned-workout";
+ 
+ // Formato da resposta de queryTrainingSchedule (IDs trocados).
+@@ -109,3 +109,37 @@ test("agenda vazia apaga os treinos do COROS da janela", async () => {
+   assert.deepEqual(removed, ["2026-11-20"]);
+   assert.equal(result.saved, 0);
+ });
++
++test("resposta do COROS em string JSON (entre aspas, com \\n escrito) é lida", async () => {
++  assert.equal(decodeCorosToolText(JSON.stringify(SCHEDULE)), SCHEDULE);
++  assert.equal(decodeCorosToolText(SCHEDULE.replaceAll("\n", "\\n")), SCHEDULE);
++  assert.equal(decodeCorosToolText(SCHEDULE), SCHEDULE);
++
++  const saved: string[] = [];
++  const result = await syncCorosSchedule("2026-11-19", {
++    callTool: async () => JSON.stringify(SCHEDULE),
++    save: async (workout) => saved.push(workout.date),
++    listSaved: async () => [],
++    remove: async () => undefined,
++  });
++  assert.deepEqual(saved, ["2026-11-17", "2026-11-19", "2026-11-22"]);
++  assert.equal(result.saved, 3);
++});
++
++test("agenda com treinos que o leitor não entende não grava nem apaga nada", async () => {
++  let touched = false;
++  await assert.rejects(
++    syncCorosSchedule("2026-11-19", {
++      callTool: async () => "Training Schedule || 2026-11-20 | Distance: 5 km",
++      save: async () => {
++        touched = true;
++      },
++      listSaved: async () => [saved("2026-11-20", "coros")],
++      remove: async () => {
++        touched = true;
++      },
++    }),
++    /nenhum foi lido/,
++  );
++  assert.equal(touched, false);
++});

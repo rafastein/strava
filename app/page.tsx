@@ -9,6 +9,7 @@ import RevalidateButton from "./components/RevalidateButton";
 import TodayWorkoutCard from "./components/TodayWorkoutCard";
 import WeekDayBars from "./components/WeekDayBars";
 import WeeklyComparisonChart from "./components/WeeklyComparisonChart";
+import WeeklyVolumeCard from "./components/WeeklyVolumeCard";
 import {
   formatDayMonth,
   formatDuration,
@@ -49,9 +50,16 @@ import {
 import { formatPrTime, getDynamicAthleteProfile } from "./lib/strava-prs";
 import { STATUS_META, describeTsb, getCurrentLoad } from "./lib/training-load";
 import { getTrainingLoadSnapshot } from "./lib/training-load-snapshot";
+import {
+  WEEKLY_VOLUME_CONFIG,
+  WEEKLY_VOLUME_LOOKBACK_DAYS,
+  buildProjection,
+  buildWeeklyVolume,
+} from "./lib/weekly-volume";
 
-// Semanas recentes que a home compara (planejado × executado, atividades recentes).
-const RECENT_WINDOW_DAYS = 42;
+// Semanas recentes que a home compara (planejado × executado, atividades recentes,
+// volume semanal com a média de 4 semanas).
+const RECENT_WINDOW_DAYS = Math.max(42, WEEKLY_VOLUME_LOOKBACK_DAYS);
 const RECENT_ACTIVITIES = 5;
 
 const PR_LABELS: Record<RacePrKey, string> = {
@@ -128,6 +136,17 @@ export default async function Home() {
     .filter((activity) => isRunActivity(activity) && weekKeys.has(getLocalDateKey(activity)))
     .reduce((max, activity) => Math.max(max, activity.distance / 1000), 0);
   const adherencePct = plannedWeekKm > 0 ? Math.min((weekKm / plannedWeekKm) * 100, 100) : 0;
+
+  // ── Volume semanal e progressão ──
+  const volumeWeeks = buildWeeklyVolume(activities, todayKey);
+  const lastClosedVolume = volumeWeeks.filter((week) => !week.isCurrent).at(-1) ?? null;
+  const volumeProjection = lastClosedVolume
+    ? buildProjection(lastClosedVolume.km, volumeWeeks[volumeWeeks.length - 1].startKey)
+    : [];
+  // Só lista na nota os dias movidos que aparecem no gráfico.
+  const visibleShiftedDays = WEEKLY_VOLUME_CONFIG.shiftToPreviousWeek.filter(
+    (dateKey) => dateKey >= volumeWeeks[0].startKey && dateKey <= todayKey,
+  );
 
   // ── Treino de hoje ──
   const hasWorkoutToday = Boolean(structuredWorkoutResult.data);
@@ -297,6 +316,18 @@ export default async function Home() {
                 todayStravaKm={todayKm}
                 structuredWorkout={structuredWorkoutResult.data}
                 structuredWorkoutSourceLabel={structuredWorkoutResult.sourceLabel}
+              />
+            ) : null}
+
+            {/* ── Volume semanal: média de 4 semanas e projeção ── */}
+            {lastClosedVolume ? (
+              <WeeklyVolumeCard
+                weeks={volumeWeeks}
+                projection={volumeProjection}
+                rates={WEEKLY_VOLUME_CONFIG.rates}
+                deloadEvery={WEEKLY_VOLUME_CONFIG.deloadEvery}
+                deloadCut={WEEKLY_VOLUME_CONFIG.deloadCut}
+                shiftedDays={visibleShiftedDays}
               />
             ) : null}
           </div>

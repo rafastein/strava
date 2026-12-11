@@ -1,0 +1,129 @@
+From 3fb0b10d5dc39d8ce23470ffdc5e4d767d6a48b5 Mon Sep 17 00:00:00 2001
+From: Rafael Cabral <rafastein@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 09:45:55 -0300
+Subject: [PATCH] =?UTF-8?q?Equipamentos:=20t=C3=AAnis=20aposentado=20no=20?=
+ =?UTF-8?q?Strava=20sai=20do=20rod=C3=ADzio?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+O rodízio segue a lista de tênis do Strava sem os aposentados, em /equipamentos e na recomendação de tênis do treino.
+Se a API do Strava falhar, mantém o critério antigo (quem tem atividade).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015Cz8kFsQbww5Tg8rYYBjCW
+---
+ app/equipamentos/page.tsx           |  3 ++-
+ app/lib/equipment-strava-summary.ts | 17 +++++++++++++++-
+ app/lib/strava-client.ts            |  2 ++
+ tests/gear-rotation.test.ts         | 30 +++++++++++++++++++++++++++++
+ 4 files changed, 50 insertions(+), 2 deletions(-)
+ create mode 100644 tests/gear-rotation.test.ts
+
+diff --git a/app/equipamentos/page.tsx b/app/equipamentos/page.tsx
+index 921a753..8a6102c 100644
+--- a/app/equipamentos/page.tsx
++++ b/app/equipamentos/page.tsx
+@@ -12,6 +12,7 @@ import {
+   type StravaGear,
+ } from "../lib/strava-client";
+ import { summarizeEquipmentActivities } from "../lib/equipment-activity-summary";
++import { isGearInRotation } from "../lib/equipment-strava-summary";
+ import {
+   formatEquipmentPrice,
+   formatEquipmentPurchaseDate,
+@@ -141,7 +142,7 @@ function buildGearSummaries(
+ 
+   return sortEquipmentByName(
+     Array.from(grouped.values()).filter(
+-      (gear) => gear.activities > 0 || gear.totalKm > 0 || athleteGearById.has(gear.gearId),
++      (gear) => isGearInRotation(gear.gearId, athleteGear, gear.activities > 0 || gear.totalKm > 0),
+     ),
+   );
+ }
+diff --git a/app/lib/equipment-strava-summary.ts b/app/lib/equipment-strava-summary.ts
+index e3ccb5d..67bee09 100644
+--- a/app/lib/equipment-strava-summary.ts
++++ b/app/lib/equipment-strava-summary.ts
+@@ -7,6 +7,21 @@ import {
+   type GearForRecommendation,
+ } from "./equipment-recommendation";
+ 
++/**
++ * Decide quais tênis estão no rodízio.
++ * Com a lista do Strava em mãos, só entram os que estão nela e não estão aposentados;
++ * sem ela (falha na API), cai no comportamento antigo: quem tem atividade no período.
++ */
++export function isGearInRotation(
++  gearId: string,
++  athleteGear: StravaGear[],
++  hasActivity: boolean,
++) {
++  if (athleteGear.length === 0) return hasActivity;
++  const gear = athleteGear.find((item) => item.id === gearId);
++  return Boolean(gear && !gear.retired);
++}
++
+ export type GearRecommendationSummary = GearForRecommendation & {
+   gearId: string;
+   activities: number;
+@@ -59,6 +74,6 @@ export function buildGearRecommendationSummaries(
+   });
+ 
+   return Array.from(grouped.values())
+-    .filter((gear) => gear.activities > 0 || gear.totalKm > 0 || athleteGearById.has(gear.gearId))
++    .filter((gear) => isGearInRotation(gear.gearId, athleteGear, gear.activities > 0 || gear.totalKm > 0))
+     .sort((a, b) => b.totalKm - a.totalKm);
+ }
+diff --git a/app/lib/strava-client.ts b/app/lib/strava-client.ts
+index d7052a6..5eedc9e 100644
+--- a/app/lib/strava-client.ts
++++ b/app/lib/strava-client.ts
+@@ -55,6 +55,8 @@ export type StravaGear = {
+   distance?: number;
+   brand_name?: string;
+   model_name?: string;
++  /** Tênis aposentado no Strava (pode nem vir na lista de shoes do atleta). */
++  retired?: boolean;
+   frame_type?: number;
+   description?: string | null;
+ };
+diff --git a/tests/gear-rotation.test.ts b/tests/gear-rotation.test.ts
+new file mode 100644
+index 0000000..044a070
+--- /dev/null
++++ b/tests/gear-rotation.test.ts
+@@ -0,0 +1,30 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++import { buildGearRecommendationSummaries, isGearInRotation } from "../app/lib/equipment-strava-summary";
++import type { StravaActivitySummary, StravaGear } from "../app/lib/strava-client";
++
++const shoes: StravaGear[] = [
++  { id: "g32852031", name: "ASICS Superblast 3" },
++  { id: "g22897245", name: "361 Flame RS", retired: true },
++];
++
++test("tênis aposentado no Strava sai do rodízio", () => {
++  assert.equal(isGearInRotation("g32852031", shoes, true), true);
++  assert.equal(isGearInRotation("g22897245", shoes, true), false);
++  // Some da lista de shoes do atleta (o Strava pode omitir os aposentados): também sai.
++  assert.equal(isGearInRotation("g24261597", shoes, true), false);
++});
++
++test("sem a lista do Strava, mantém quem tem atividade", () => {
++  assert.equal(isGearInRotation("g22897245", [], true), true);
++  assert.equal(isGearInRotation("g22897245", [], false), false);
++});
++
++test("recomendação não sugere tênis aposentado", () => {
++  const activities = [
++    { id: 1, type: "Run", sport_type: "Run", distance: 10000, moving_time: 3000, start_date: "2026-06-17T10:00:00Z", start_date_local: "2026-06-17T07:00:00Z", gear_id: "g22897245" },
++    { id: 2, type: "Run", sport_type: "Run", distance: 12000, moving_time: 3600, start_date: "2026-12-08T10:00:00Z", start_date_local: "2026-12-08T07:00:00Z", gear_id: "g32852031" },
++  ] as unknown as StravaActivitySummary[];
++  const ids = buildGearRecommendationSummaries(activities, shoes).map((gear) => gear.gearId);
++  assert.deepEqual(ids, ["g32852031"]);
++});
+-- 
+2.43.0
+

@@ -1,0 +1,188 @@
+diff --git a/app/lib/equipment-metadata.ts b/app/lib/equipment-metadata.ts
+index ee6244f..e359160 100644
+--- a/app/lib/equipment-metadata.ts
++++ b/app/lib/equipment-metadata.ts
+@@ -52,8 +52,27 @@ const EQUIPMENT_PURCHASES: Record<string, EquipmentPurchaseMetadata> = {
+     priceBRL: 1083.59,
+     purchaseDate: "2026-05-23",
+   },
++  // Presente: preço 0. Data = primeiro uso no Strava.
++  "asics superblast 3": {
++    priceBRL: 0,
++    purchaseDate: "2026-08-04",
++  },
++  "puma deviate nitro elite 3": {
++    priceBRL: 445,
++    purchaseDate: "2026-10-06",
++  },
++  "asics metaspeed sky tokyo": {
++    priceBRL: 1150,
++    purchaseDate: "2026-08-29",
++  },
++  "asics metaspeed edge": {
++    priceBRL: 310,
++    purchaseDate: "2026-11-03",
++  },
+ };
+ 
++const GIFT_LABEL = "Presente";
++
+ function normalizeEquipmentName(name: string) {
+   return name
+     .normalize("NFD")
+@@ -101,6 +120,8 @@ export function formatPricePerKm(
+     return "Não informado";
+   }
+ 
++  if (priceBRL === 0) return GIFT_LABEL;
++
+   if (!Number.isFinite(totalKm) || totalKm <= 0) {
+     return "Ainda sem uso";
+   }
+@@ -116,6 +137,8 @@ export function formatPricePerRun(
+     return "Não informado";
+   }
+ 
++  if (priceBRL === 0) return GIFT_LABEL;
++
+   if (!Number.isFinite(activityCount) || activityCount <= 0) {
+     return "Ainda sem uso";
+   }
+@@ -130,6 +153,8 @@ export function formatEquipmentPrice(
+     return "Não informado";
+   }
+ 
++  if (priceBRL === 0) return GIFT_LABEL;
++
+   return formatCurrencyBRL(priceBRL);
+ }
+ 
+@@ -158,6 +183,8 @@ export function formatEstimatedPricePerKm(
+     return "Não informado";
+   }
+ 
++  if (priceBRL === 0) return GIFT_LABEL;
++
+   if (
+     !Number.isFinite(estimatedDurabilityKm) ||
+     estimatedDurabilityKm <= 0
+diff --git a/app/lib/equipment-recommendation.ts b/app/lib/equipment-recommendation.ts
+index 83dfbe9..788bc8f 100644
+--- a/app/lib/equipment-recommendation.ts
++++ b/app/lib/equipment-recommendation.ts
+@@ -70,6 +70,12 @@ export const KNOWN_GEAR_NAME_FALLBACKS: Record<string, string> = {
+   g29703820: "Adidas Adios Pro 4",
+   g22897245: "361 Flame RS",
+   g29162176: "Fila Skytrail",
++  g31439452: "Saucony Endorphin Pro 4",
++  g31962157: "ASICS Magic Speed 5",
++  g32852031: "ASICS Superblast 3",
++  g34278719: "PUMA Deviate Nitro Elite 3",
++  g34466585: "ASICS Metaspeed Sky Tokyo",
++  g34826728: "ASICS Metaspeed Edge",
+ };
+ 
+ export const EQUIPMENT_RECOMMENDATION_TYPES: EquipmentWorkoutType[] = [
+@@ -106,6 +112,17 @@ export const SHOE_MODEL_PROFILES: ShoeProfile[] = [
+     secondary: ["longao"],
+     notes: "Treino diário confortável, bom para rodagem e dias fáceis.",
+   },
++  {
++    key: "puma-deviate-nitro-elite-3",
++    label: "PUMA Deviate Nitro Elite 3",
++    match: ["nitro elite"],
++    brand: "puma",
++    maxKm: 450,
++    strengths: ["prova_curta", "prova_longa"],
++    secondary: ["ritmo", "intervalado"],
++    raceOnly: true,
++    notes: "Supershoe com placa de carbono, reservado para provas e treinos específicos.",
++  },
+   {
+     key: "puma-deviate-nitro-3",
+     label: "PUMA Deviate Nitro 3",
+@@ -156,6 +173,16 @@ export const SHOE_MODEL_PROFILES: ShoeProfile[] = [
+     secondary: ["ritmo", "rodagem"],
+     notes: "Leve e rápido para pista, tiros e variações curtas.",
+   },
++  {
++    key: "asics-superblast-3",
++    label: "ASICS Superblast 3",
++    match: ["superblast 3"],
++    brand: "asics",
++    maxKm: 800,
++    strengths: ["longao", "ritmo", "rodagem"],
++    secondary: ["regenerativo", "fartlek"],
++    notes: "Alta proteção com resposta, ideal para longões e ritmo controlado.",
++  },
+   {
+     key: "asics-superblast-2",
+     label: "ASICS Superblast 2",
+@@ -176,6 +203,28 @@ export const SHOE_MODEL_PROFILES: ShoeProfile[] = [
+     secondary: ["fartlek", "prova_longa"],
+     notes: "Tênis com placa para velocidade, ritmo e provas, com durabilidade de treinador rápido.",
+   },
++  {
++    key: "asics-metaspeed-sky-tokyo",
++    label: "ASICS Metaspeed Sky Tokyo",
++    match: ["metaspeed sky"],
++    brand: "asics",
++    maxKm: 400,
++    strengths: ["prova_longa", "prova_curta"],
++    secondary: ["ritmo", "intervalado"],
++    raceOnly: true,
++    notes: "Supershoe de prova, para meia e maratona; poupar em treino comum.",
++  },
++  {
++    key: "asics-metaspeed-edge",
++    label: "ASICS Metaspeed Edge",
++    match: ["metaspeed edge"],
++    brand: "asics",
++    maxKm: 400,
++    strengths: ["prova_curta", "prova_longa"],
++    secondary: ["ritmo", "intervalado"],
++    raceOnly: true,
++    notes: "Supershoe de prova com placa de carbono; poupar em treino comum.",
++  },
+   {
+     key: "adidas-adios-pro-4",
+     label: "Adidas Adios Pro 4",
+diff --git a/tests/equipment-metadata.test.ts b/tests/equipment-metadata.test.ts
+index 4cbc6dd..b93ac24 100644
+--- a/tests/equipment-metadata.test.ts
++++ b/tests/equipment-metadata.test.ts
+@@ -86,3 +86,17 @@ test("formata a idade em anos e meses completos", () => {
+   );
+   assert.equal(formatEquipmentAge(undefined, referenceDate), "Não informada");
+ });
++
++test("tênis novos têm preço e data, e presente aparece como presente", () => {
++  assert.deepEqual(getEquipmentPurchaseMetadata("PUMA Deviate Nitro Elite 3"), { priceBRL: 445, purchaseDate: "2026-10-06" });
++  assert.deepEqual(getEquipmentPurchaseMetadata("PUMA Deviate Nitro 3"), { priceBRL: 878.64, purchaseDate: "2025-05-20" });
++  assert.deepEqual(getEquipmentPurchaseMetadata("ASICS Metaspeed Sky Tokyo"), { priceBRL: 1150, purchaseDate: "2026-08-29" });
++  assert.deepEqual(getEquipmentPurchaseMetadata("ASICS Metaspeed Edge"), { priceBRL: 310, purchaseDate: "2026-11-03" });
++
++  const gift = getEquipmentPurchaseMetadata("ASICS Superblast 3");
++  assert.equal(gift?.purchaseDate, "2026-08-04");
++  assert.equal(formatEquipmentPrice(gift?.priceBRL), "Presente");
++  assert.equal(formatPricePerKm(gift?.priceBRL, 120), "Presente");
++  assert.equal(formatPricePerRun(gift?.priceBRL, 10), "Presente");
++  assert.equal(formatEstimatedPricePerKm(gift?.priceBRL, 800), "Presente");
++});
+diff --git a/tests/equipment-recommendation.test.ts b/tests/equipment-recommendation.test.ts
+index cffe979..bfe6b04 100644
+--- a/tests/equipment-recommendation.test.ts
++++ b/tests/equipment-recommendation.test.ts
+@@ -399,3 +399,12 @@ test("recomendação passada não contamina o rodízio virtual do futuro", () =>
+ 
+   assert.equal(recommendations.get("2026-08-11")?.name, "ASICS Magic Speed 5");
+ });
++
++test("modelos novos têm perfil próprio", () => {
++  assert.equal(inferShoeProfile("PUMA Deviate Nitro Elite 3").key, "puma-deviate-nitro-elite-3");
++  assert.equal(inferShoeProfile("PUMA Deviate Nitro 3").key, "puma-deviate-nitro-3");
++  assert.equal(inferShoeProfile("ASICS Superblast 3").key, "asics-superblast-3");
++  assert.equal(inferShoeProfile("ASICS Superblast 2").key, "asics-superblast-2");
++  assert.equal(getShoeMaxKm("ASICS Metaspeed Sky Tokyo"), 400);
++  assert.equal(inferShoeProfile("ASICS Metaspeed Edge").raceOnly, true);
++});
