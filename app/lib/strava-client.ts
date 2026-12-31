@@ -33,6 +33,8 @@ export type StravaActivitySummary = {
   location_state?: string | null;
   location_country?: string | null;
   gear_id?: string | null;
+  private?: boolean;
+  visibility?: string;
 };
 
 export type StravaAthlete = {
@@ -246,8 +248,6 @@ export type StravaRunDetail = StravaActivitySummary & {
   calories?: number | null;
   /** 1 = prova. */
   workout_type?: number | null;
-  private?: boolean;
-  visibility?: string;
 };
 
 /** Mesmo endpoint de getStravaActivityDetail, com os campos usados na página da corrida. */

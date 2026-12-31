@@ -6,7 +6,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import Navbar from "../../components/Navbar";
 import { KNOWN_GEAR_NAME_FALLBACKS, getShoeMaxKm } from "../../lib/equipment-recommendation";
-import { formatDuration, formatKm, formatLongDate, formatNumber, formatPaceFromDistance } from "../../lib/format";
+import { formatDuration, formatKm, formatLongDate, formatNumber, formatPace, formatPaceFromDistance } from "../../lib/format";
+import { computeHrDrift, describeDrift } from "../../lib/hr-drift";
 import { parseActivityId } from "../../lib/rate-limit";
 import {
   DEFAULT_PACE_ZONES,
@@ -97,6 +98,13 @@ export default async function CorridaPage({ params }: { params: Promise<{ id: st
     heartrate: streams?.heartrate?.data,
     altitude: streams?.altitude?.data,
   });
+  const drift = computeHrDrift({
+    time,
+    distance: streams?.distance?.data ?? [],
+    heartrate: streams?.heartrate?.data ?? [],
+    altitude: streams?.altitude?.data,
+  });
+  const driftReading = drift?.steady ? describeDrift(drift.driftPct) : null;
   const configuredZones = athleteZones?.pace?.zones ?? [];
   const zones = computePaceZones(
     time,
@@ -157,6 +165,31 @@ export default async function CorridaPage({ params }: { params: Promise<{ id: st
           </section>
 
           {points.length ? <RunExplorer points={points} /> : null}
+
+          {drift && driftReading ? (
+            <section className="ui-card ui-card--pad ui-stack" aria-labelledby="corrida-deriva">
+              <div className="corrida-explorer__head">
+                <h2 id="corrida-deriva" className="ui-h2">Deriva de FC</h2>
+                <span className="ui-num" style={{ fontSize: 20, color: driftReading.color }}>
+                  {formatNumber(drift.driftPct, 1)}%
+                </span>
+              </div>
+              <p style={{ fontSize: 14 }}>
+                <strong style={{ color: driftReading.color }}>{driftReading.label}.</strong> {driftReading.text}
+              </p>
+              <div className="deriva-halves">
+                <span className="ui-muted">1ª metade</span>
+                <span className="ui-num">{formatPace(drift.first.paceSec)}</span>
+                <span className="ui-num">{drift.first.hr} bpm</span>
+                <span className="ui-muted">2ª metade</span>
+                <span className="ui-num">{formatPace(drift.second.paceSec)}</span>
+                <span className="ui-num">{drift.second.hr} bpm</span>
+              </div>
+              <p className="ui-muted" style={{ fontSize: 12 }}>
+                Pace ajustado à subida, sem os 10 primeiros minutos. Abaixo de 5% é a referência de boa resistência.
+              </p>
+            </section>
+          ) : null}
 
           {kmSegments.length ? <SegmentsCard km={kmSegments} laps={lapSegments} /> : null}
 

@@ -1773,3 +1773,75 @@
 .corrida-zones__pct {
   text-align: right;
 }
+
+/* ── Deriva de FC ── */
+.deriva-row {
+  justify-content: flex-start;
+  gap: 14px;
+}
+
+.deriva-row__date {
+  flex: 0 0 48px;
+  font-size: 13px;
+  color: var(--ui-muted);
+}
+
+.deriva-row__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.deriva-row__name {
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deriva-row__track {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--ui-surface-2);
+}
+
+.deriva-row__bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+}
+
+.deriva-row__limit {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  background: var(--ui-text-2);
+}
+
+.deriva-row__side {
+  display: flex;
+  flex: 0 0 64px;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.deriva-foot {
+  padding: 14px 20px 18px;
+  border-top: 1px solid var(--ui-border);
+}
+
+.deriva-halves {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px 20px;
+  font-size: 14px;
+}
+
+.deriva-halves > :nth-child(3n + 2),
+.deriva-halves > :nth-child(3n) {
+  text-align: right;
+}

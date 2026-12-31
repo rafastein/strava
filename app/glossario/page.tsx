@@ -73,6 +73,13 @@ const TERMS = [
       "Relação entre ritmo, frequência cardíaca e contexto do treino. Ajuda a perceber quando o corpo entrega mais velocidade com menos desgaste.",
   },
   {
+    term: "Deriva de FC",
+    group: "Métricas",
+    short: "Resistência no longo",
+    definition:
+      "Quanto a relação entre ritmo e frequência cardíaca cai da primeira para a segunda metade de uma corrida contínua. Abaixo de 5% indica boa resistência; calor e desidratação aumentam o número.",
+  },
+  {
     term: "Aderência",
     group: "Planejamento",
     short: "Planejado x feito",

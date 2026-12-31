@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { BUENOS_AIRES_DATE_KEY, getActivityLocalDateKey } from "../../lib/buenos-aires-archive";
 import Navbar from "../../components/Navbar";
@@ -24,6 +25,7 @@ import {
   getLongRunSummary,
   getLongRunsFromActivities,
 } from "../../lib/strava-long-runs";
+import HrDriftSection from "./HrDriftSection";
 import LongRunCharts from "../../components/LongRunCharts";
 import ActivitySplitsChart from "../../components/ActivitySplitsChart";
 import { getCurrentSeasonYear } from "../../lib/season";
@@ -563,6 +565,11 @@ export default async function LongoesPage() {
             </section>
           </div>
         </div>
+
+        {/* Na primeira visita calcula corrida por corrida: não segura o resto da página. */}
+        <Suspense fallback={<p className="ui-card ui-card--pad ui-muted" style={{ marginTop: 24 }}>Calculando a deriva de FC…</p>}>
+          <HrDriftSection activities={activities} />
+        </Suspense>
 
         {/* ── Histórico ── */}
         <section className="ui-section" style={{ marginTop: 12 }} aria-label="Histórico de longões">
