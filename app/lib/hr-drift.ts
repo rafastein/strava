@@ -47,7 +47,7 @@ function runningCost(grade: number) {
 
 type Piece = { seconds: number; meters: number; hr: number };
 
-function buildPieces({ time, distance, heartrate, altitude }: DriftStreams): Piece[] {
+function buildPieces({ time, distance, heartrate, altitude }: DriftStreams, warmupSec: number): Piece[] {
   const n = Math.min(time.length, distance.length, heartrate.length);
   const pieces: Piece[] = [];
   let start = 0;
@@ -62,7 +62,7 @@ function buildPieces({ time, distance, heartrate, altitude }: DriftStreams): Pie
     }
     const meters = distance[i] - distance[start];
     if (meters < SEGMENT_M) continue;
-    if (seconds > 0 && time[start] >= DRIFT_WARMUP_SEC) {
+    if (seconds > 0 && time[start] - time[0] >= warmupSec) {
       const grade = altitude && altitude.length >= n ? (altitude[i] - altitude[start]) / meters : 0;
       pieces.push({ seconds, meters: (meters * runningCost(grade)) / runningCost(0), hr: beats / seconds });
     }
@@ -90,13 +90,37 @@ function paceVariation(pieces: Piece[]) {
   return Math.sqrt(variance) / mean;
 }
 
+/** Deriva clássica, para longos: 1 h ou mais, sem os 10 primeiros minutos. */
 export function computeHrDrift(streams: DriftStreams): HrDrift | null {
+  return computeDrift(streams, DRIFT_MIN_DURATION_SEC, DRIFT_WARMUP_SEC);
+}
+
+/** Corrida mais curta que isso não rende duas metades comparáveis. */
+const SHORT_MIN_DURATION_SEC = 900;
+
+export type RunDrift = HrDrift & {
+  /** Menos de 1 h: compara as metades, mas a referência de 5% não vale. */
+  short: boolean;
+  warmupSec: number;
+};
+
+/** Para a página da corrida: em corrida curta, ignora só os primeiros 20% do tempo. */
+export function computeRunDrift(streams: DriftStreams): RunDrift | null {
   const { time } = streams;
-  if (time.length < 2 || time[time.length - 1] - time[0] < DRIFT_MIN_DURATION_SEC) return null;
-  const pieces = buildPieces(streams);
+  const duration = time.length ? time[time.length - 1] - time[0] : 0;
+  const short = duration < DRIFT_MIN_DURATION_SEC;
+  const warmupSec = short ? Math.min(DRIFT_WARMUP_SEC, Math.round((duration * 0.2) / 60) * 60) : DRIFT_WARMUP_SEC;
+  const drift = computeDrift(streams, short ? SHORT_MIN_DURATION_SEC : DRIFT_MIN_DURATION_SEC, warmupSec);
+  return drift ? { ...drift, short, warmupSec } : null;
+}
+
+function computeDrift(streams: DriftStreams, minDurationSec: number, warmupSec: number): HrDrift | null {
+  const { time } = streams;
+  if (time.length < 2 || time[time.length - 1] - time[0] < minDurationSec) return null;
+  const pieces = buildPieces(streams, warmupSec);
   const total = pieces.reduce((sum, piece) => sum + piece.seconds, 0);
   // Sensor que falhou em boa parte da corrida não serve de base.
-  if (total < (DRIFT_MIN_DURATION_SEC - DRIFT_WARMUP_SEC) * 0.8) return null;
+  if (total < (minDurationSec - warmupSec) * 0.8) return null;
 
   let elapsed = 0;
   let split = 0;

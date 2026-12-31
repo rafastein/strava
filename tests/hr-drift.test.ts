@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { computeHrDrift, describeDrift } from "../app/lib/hr-drift";
+import { computeHrDrift, computeRunDrift, describeDrift } from "../app/lib/hr-drift";
 
 function run(seconds: number, speed: (t: number) => number, hr: (t: number) => number, grade: (t: number) => number = () => 0) {
   const time = [0];
@@ -53,4 +53,15 @@ test("sem FC ou com menos de 1 h não calcula", () => {
 
 test("faixas de leitura", () => {
   assert.deepEqual([-1, 4.9, 5, 7.9, 8].map((value) => describeDrift(value).label), ["Baixa", "Baixa", "Moderada", "Moderada", "Alta"]);
+});
+
+test("página da corrida: 5K entra como corrida curta, longo segue a conta clássica", () => {
+  const short = computeRunDrift(run(1200, () => 4.1, (t) => (t < 720 ? 170 : 180)));
+  assert.ok(short?.short);
+  assert.equal(short.warmupSec, 240);
+  assert.ok(short.driftPct > 4 && short.driftPct < 7, String(short.driftPct));
+  const long = run(6000, () => 3, (t) => 140 + t / 500);
+  assert.deepEqual(computeRunDrift(long), { ...computeHrDrift(long), short: false, warmupSec: 600 });
+  assert.equal(computeRunDrift(run(600, () => 4, () => 170)), null);
+  assert.equal(computeRunDrift({ time: [], distance: [], heartrate: [] }), null);
 });

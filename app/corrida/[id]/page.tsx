@@ -7,7 +7,7 @@ import { notFound } from "next/navigation";
 import Navbar from "../../components/Navbar";
 import { KNOWN_GEAR_NAME_FALLBACKS, getShoeMaxKm } from "../../lib/equipment-recommendation";
 import { formatDuration, formatKm, formatLongDate, formatNumber, formatPace, formatPaceFromDistance } from "../../lib/format";
-import { computeHrDrift, describeDrift } from "../../lib/hr-drift";
+import { computeRunDrift, describeDrift } from "../../lib/hr-drift";
 import { parseActivityId } from "../../lib/rate-limit";
 import {
   DEFAULT_PACE_ZONES,
@@ -98,13 +98,13 @@ export default async function CorridaPage({ params }: { params: Promise<{ id: st
     heartrate: streams?.heartrate?.data,
     altitude: streams?.altitude?.data,
   });
-  const drift = computeHrDrift({
+  const drift = computeRunDrift({
     time,
     distance: streams?.distance?.data ?? [],
     heartrate: streams?.heartrate?.data ?? [],
     altitude: streams?.altitude?.data,
   });
-  const driftReading = drift?.steady ? describeDrift(drift.driftPct) : null;
+  const driftReading = drift?.steady && !drift.short ? describeDrift(drift.driftPct) : null;
   const configuredZones = athleteZones?.pace?.zones ?? [];
   const zones = computePaceZones(
     time,
@@ -166,16 +166,24 @@ export default async function CorridaPage({ params }: { params: Promise<{ id: st
 
           {points.length ? <RunExplorer points={points} /> : null}
 
-          {drift && driftReading ? (
+          {drift ? (
             <section className="ui-card ui-card--pad ui-stack" aria-labelledby="corrida-deriva">
               <div className="corrida-explorer__head">
                 <h2 id="corrida-deriva" className="ui-h2">Deriva de FC</h2>
-                <span className="ui-num" style={{ fontSize: 20, color: driftReading.color }}>
-                  {formatNumber(drift.driftPct, 1)}%
-                </span>
+                {drift.steady ? (
+                  <span className="ui-num" style={{ fontSize: 20, color: driftReading?.color }}>
+                    {formatNumber(drift.driftPct, 1)}%
+                  </span>
+                ) : null}
               </div>
               <p style={{ fontSize: 14 }}>
-                <strong style={{ color: driftReading.color }}>{driftReading.label}.</strong> {driftReading.text}
+                {driftReading ? (
+                  <><strong style={{ color: driftReading.color }}>{driftReading.label}.</strong> {driftReading.text}</>
+                ) : drift.steady ? (
+                  "Corrida curta: em esforço forte a FC sobe até o fim. Compare com provas da mesma distância, não com os longões."
+                ) : (
+                  "O ritmo variou demais, como em tiros e blocos. Aqui a deriva não mede resistência."
+                )}
               </p>
               <div className="deriva-halves">
                 <span className="ui-muted">1ª metade</span>
@@ -186,7 +194,8 @@ export default async function CorridaPage({ params }: { params: Promise<{ id: st
                 <span className="ui-num">{drift.second.hr} bpm</span>
               </div>
               <p className="ui-muted" style={{ fontSize: 12 }}>
-                Pace ajustado à subida, sem os 10 primeiros minutos. Abaixo de 5% é a referência de boa resistência.
+                Pace ajustado à subida, sem os {drift.warmupSec / 60} primeiros minutos.
+                {driftReading ? " Abaixo de 5% é a referência de boa resistência." : ""}
               </p>
             </section>
           ) : null}
