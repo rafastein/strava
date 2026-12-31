@@ -103,7 +103,7 @@ function dateKeyInTimeZone(date: Date, timeZone: string): string {
   return `${year}-${month}-${day}`;
 }
 
-function addDaysToDateKey(dateStr: string, days: number): string {
+export function addDaysToDateKey(dateStr: string, days: number): string {
   const [year, month, day] = dateStr.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
   date.setUTCDate(date.getUTCDate() + days);
@@ -238,6 +238,11 @@ export function calcActivityLoad(
   );
 }
 
+/** Um dia do modelo: CTL e ATL depois da carga do dia. */
+export function stepLoad({ ctl, atl }: { ctl: number; atl: number }, load: number) {
+  return { ctl: ctl + (load - ctl) * CTL_DECAY, atl: atl + (load - atl) * ATL_DECAY };
+}
+
 /**
  * Status pelo ratio ATL/CTL, nas faixas de Gabbett (2016).
  */
@@ -293,8 +298,7 @@ export function calcTrainingLoad(
     const tsb = ctl - atl;
 
     // Atualiza ATL e CTL com média exponencial.
-    atl = atl + (load - atl) * ATL_DECAY;
-    ctl = ctl + (load - ctl) * CTL_DECAY;
+    ({ ctl, atl } = stepLoad({ ctl, atl }, load));
 
     const ratio = ctl > 0 ? atl / ctl : 0;
 

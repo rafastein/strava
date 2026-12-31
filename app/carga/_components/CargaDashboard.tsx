@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import Navbar from "../../components/Navbar";
 import { formatNumber, formatPace, formatWeekdayShort } from "../../lib/format";
 import { STATUS_META, describeTsb, type DayLoad } from "../../lib/training-load";
+import type { LoadProjection } from "../../lib/load-projection";
+import ProjectionCard from "./ProjectionCard";
 import { applyChartTheme } from "../../lib/chart-theme";
 
 type ApiResponse = {
@@ -18,6 +20,7 @@ type ApiResponse = {
   warmupDays?: number;
   fetchDays?: number;
   timeZone?: string;
+  projection?: LoadProjection | null;
   loadMethod?: {
     withHeartRate: number;
     fallbackPace: number;
@@ -40,6 +43,7 @@ const WINDOWS = [30, 60, 90] as const;
 const COLOR_CTL = "#6aa8ff";
 const COLOR_ATL = "#f5a623";
 const COLOR_TSB = "#c9cdd3";
+const SERIES_COLORS = { ctl: COLOR_CTL, atl: COLOR_ATL, tsb: COLOR_TSB };
 
 // Faixas de Gabbett (2016) para o ratio de carga aguda/crônica.
 const RATIO_ZONES: RatioZone[] = [
@@ -316,6 +320,8 @@ export default function CargaPage() {
                     ))}
                   </div>
                 </section>
+
+                {data.projection ? <ProjectionCard history={data.days} projection={data.projection} colors={SERIES_COLORS} /> : null}
               </div>
 
               <div className="hoje-col">

@@ -1846,3 +1846,59 @@
 .deriva-halves > :nth-child(3n) {
   text-align: right;
 }
+
+/* ── Projeção de carga ── */
+.projecao-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--ui-border);
+}
+
+.projecao-key {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.projecao-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.projecao-table th,
+.projecao-table td {
+  padding: 8px 0 8px 6px;
+  border-top: 1px solid var(--ui-border);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.projecao-table thead th {
+  border-top: 0;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ui-muted);
+  vertical-align: bottom;
+}
+
+.projecao-table th:first-child {
+  padding-left: 0;
+  text-align: left;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.projecao-how summary {
+  min-height: 0;
+  padding: 0;
+  font-size: 13px;
+  color: var(--ui-muted);
+}
+
+.projecao-how p {
+  margin-top: 8px;
+}

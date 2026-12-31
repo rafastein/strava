@@ -22,6 +22,8 @@ export type TrainingLoadSnapshot = {
   fetchDays: number;
   timeZone: string;
   loadMethod: { withHeartRate: number; fallbackPace: number };
+  /** Km corridos por dia (AAAA-MM-DD). */
+  kmByDate: Record<string, number>;
 };
 
 function safeNumber(value: unknown, fallback: number): number {
@@ -80,6 +82,12 @@ export async function getTrainingLoadSnapshot(accessToken: string): Promise<Trai
     timeZone: TIME_ZONE,
   });
 
+  const kmByDate: Record<string, number> = {};
+  for (const run of runActivities) {
+    const date = run.start_date_local.slice(0, 10);
+    kmByDate[date] = (kmByDate[date] ?? 0) + run.distance / 1000;
+  }
+
   return {
     days,
     thresholdPaceSecPerKm,
@@ -96,5 +104,6 @@ export async function getTrainingLoadSnapshot(accessToken: string): Promise<Trai
       withHeartRate,
       fallbackPace: runActivities.length - withHeartRate,
     },
+    kmByDate,
   };
 }
