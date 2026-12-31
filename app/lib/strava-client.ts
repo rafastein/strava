@@ -236,6 +236,25 @@ export async function getStravaActivityDetail(
   );
 }
 
+export type StravaRunDetail = StravaActivitySummary & {
+  splits_metric?: (StravaSplit & { elevation_difference?: number | null })[];
+  laps?: StravaLap[];
+  gear?: { id: string; name?: string; distance?: number } | null;
+  /** Passos por minuto de uma perna só: dobrar para mostrar. */
+  average_cadence?: number | null;
+  average_watts?: number | null;
+  calories?: number | null;
+  /** 1 = prova. */
+  workout_type?: number | null;
+  private?: boolean;
+  visibility?: string;
+};
+
+/** Mesmo endpoint de getStravaActivityDetail, com os campos usados na página da corrida. */
+export async function getStravaRunDetail(activityId: number, accessToken?: string | null) {
+  return fetchStravaApi<StravaRunDetail>(`/activities/${activityId}`, { accessToken });
+}
+
 export async function getStravaActivitySplits(
   activityId: number,
   accessToken?: string | null,

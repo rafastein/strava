@@ -193,15 +193,14 @@ export default async function ProvasPage({ searchParams }: PageProps) {
                     </>
                   );
                   return result.activityId ? (
-                    <a
+                    <Link
                       key={result.id}
-                      href={`https://www.strava.com/activities/${result.activityId}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                      href={`/corrida/${result.activityId}`}
+                      prefetch={false}
                       className="ui-row ui-row--date"
                     >
                       {content}
-                    </a>
+                    </Link>
                   ) : (
                     <div key={result.id} className="ui-row ui-row--date">{content}</div>
                   );

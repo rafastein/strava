@@ -386,11 +386,10 @@ export default async function Home() {
                   {recentRuns.map((activity) => {
                     const dateKey = getLocalDateKey(activity);
                     return (
-                      <a
+                      <Link
                         key={activity.id}
-                        href={`https://www.strava.com/activities/${activity.id}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                        href={`/corrida/${activity.id}`}
+                        prefetch={false}
                         className="ui-row"
                       >
                         <span className="ui-row__main">
@@ -403,7 +402,7 @@ export default async function Home() {
                           <span className="ui-row__value">{formatKm(activity.distance / 1000, 2)}</span>
                           <span className="ui-muted">{formatPaceFromDistance(activity.distance, activity.moving_time)}</span>
                         </span>
-                      </a>
+                      </Link>
                     );
                   })}
                 </div>

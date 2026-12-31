@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { ReactNode } from "react";
 import ActivitySplitsChart from "./ActivitySplitsChart";
 import { getBRDateKey } from "../lib/date-utils";
@@ -53,11 +54,10 @@ export function TopRacesList({ title, races }: { title: string; races: RaceLikeE
       ) : (
         <div className="ui-card ui-list">
           {races.map((race, index) => (
-            <a
+            <Link
               key={race.id}
-              href={`https://www.strava.com/activities/${race.stravaId}`}
-              target="_blank"
-              rel="noopener noreferrer"
+              href={`/corrida/${race.stravaId}`}
+              prefetch={false}
               className="ui-row ui-row--date"
             >
               <span className="ui-date">
@@ -73,7 +73,7 @@ export function TopRacesList({ title, races }: { title: string; races: RaceLikeE
                 <span className={`ui-row__value${index === 0 ? " ui-row__value--accent" : ""}`}>{race.time}</span>
                 <span className="ui-muted">{formatRacePace(getRacePaceSeconds(race))}</span>
               </span>
-            </a>
+            </Link>
           ))}
         </div>
       )}

@@ -1488,3 +1488,288 @@
 .agenda-item__detail .wk-notes {
   background: var(--ui-surface);
 }
+
+/* ── Página de uma corrida ── */
+.corrida-main {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.corrida-main dt,
+.corrida-stats dt {
+  font-size: 12px;
+  color: var(--ui-muted);
+}
+
+.corrida-main dd {
+  font-family: var(--ui-font-num);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.corrida-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--ui-border);
+}
+
+.corrida-stats dd {
+  font-family: var(--ui-font-num);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+@media (min-width: 640px) {
+  .corrida-stats {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+.corrida-explorer {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.corrida-explorer__head,
+.corrida-chart__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.corrida-route {
+  display: block;
+  width: 100%;
+  max-height: 380px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-bg);
+}
+
+.corrida-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12px;
+  color: var(--ui-muted);
+}
+
+.corrida-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.corrida-legend i {
+  width: 10px;
+  height: 10px;
+}
+
+.corrida-legend__start {
+  border-radius: 50%;
+  background: var(--ui-good);
+}
+
+.corrida-legend__end {
+  border-radius: 2px;
+  background: var(--ui-text);
+}
+
+.corrida-legend > .corrida-legend__scale {
+  margin-left: auto;
+  gap: 2px;
+}
+
+.corrida-legend__scale i {
+  width: 14px;
+  height: 6px;
+}
+
+.corrida-legend__scale i:first-of-type {
+  margin-left: 4px;
+  border-radius: 3px 0 0 3px;
+}
+
+.corrida-legend__scale i:last-of-type {
+  margin-right: 4px;
+  border-radius: 0 3px 3px 0;
+}
+
+/* pan-y: arrastar na horizontal percorre a corrida, na vertical continua rolando a página. */
+.corrida-charts {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  touch-action: pan-y;
+  cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.corrida-charts:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 6px;
+  border-radius: 4px;
+}
+
+.corrida-chart {
+  position: relative;
+}
+
+.corrida-chart__head {
+  min-height: 24px;
+}
+
+.corrida-chart svg {
+  display: block;
+  width: 100%;
+  height: 92px;
+}
+
+.corrida-chart__dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: 0 0 -5px -5px;
+  border-radius: 50%;
+  border: 2px solid var(--ui-surface);
+}
+
+.corrida-axis {
+  position: relative;
+  height: 18px;
+  font-size: 12px;
+}
+
+.corrida-axis span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+
+.corrida-axis .corrida-axis__unit {
+  right: 0;
+  transform: none;
+}
+
+.corrida-seg__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 12px 20px 4px;
+}
+
+.corrida-seg {
+  list-style: none;
+  margin: 0;
+  padding: 0 20px;
+}
+
+.corrida-seg__row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 44px 30px;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+}
+
+.corrida-seg__label {
+  font-size: 13px;
+  color: var(--ui-text-2);
+  white-space: nowrap;
+}
+
+.corrida-seg__track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 24px;
+}
+
+.corrida-seg__bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 6px;
+  background: #343941;
+}
+
+.corrida-seg__bar[data-kind="fast"] {
+  background: #7a5312;
+}
+
+.corrida-seg__bar[data-kind="partial"] {
+  background: var(--ui-surface-2);
+}
+
+.corrida-seg__note {
+  position: relative;
+  padding-left: 10px;
+  font-size: 12px;
+  color: var(--ui-text);
+  white-space: nowrap;
+}
+
+.corrida-seg__pace,
+.corrida-seg__hr {
+  text-align: right;
+}
+
+.corrida-seg__pace {
+  font-size: 15px;
+}
+
+.corrida-seg__foot {
+  padding: 8px 20px 18px;
+  font-size: 12px;
+}
+
+.corrida-zones__bar {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  overflow: hidden;
+  border-radius: 7px;
+}
+
+.corrida-zones__bar span {
+  min-width: 3px;
+}
+
+.corrida-zones__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.corrida-zones__list li {
+  display: grid;
+  grid-template-columns: 10px 24px minmax(0, 1fr) auto 40px;
+  align-items: center;
+  gap: 10px;
+}
+
+.corrida-zones__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.corrida-zones__name {
+  font-weight: 600;
+}
+
+.corrida-zones__pct {
+  text-align: right;
+}
