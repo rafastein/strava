@@ -2,16 +2,15 @@ import Link from "next/link";
 import { formatDayMonth, formatKm, formatNumber } from "../../lib/format";
 import { DRIFT_GOOD_PCT, describeDrift } from "../../lib/hr-drift";
 import { getHrDrifts } from "../../lib/hr-drift-cache";
+import { isLongRun } from "../../lib/long-run-rule";
 import { getValidStravaAccessToken } from "../../lib/strava-auth";
 import { isRunActivity, type StravaActivitySummary } from "../../lib/strava-client";
 
-/** Longo por duração, e não pelo nome: nem todo longão vem com "Longão" no título. */
-const MIN_LONG_RUN_SEC = 70 * 60;
 const MAX_RUNS = 12;
 
 export default async function HrDriftSection({ activities }: { activities: StravaActivitySummary[] }) {
   const runs = activities
-    .filter((run) => isRunActivity(run) && run.moving_time >= MIN_LONG_RUN_SEC && run.average_heartrate)
+    .filter((run) => isRunActivity(run) && isLongRun(run) && run.average_heartrate)
     .filter((run) => !run.private && run.visibility !== "only_me")
     .sort((a, b) => (a.start_date < b.start_date ? 1 : -1))
     .slice(0, MAX_RUNS);
@@ -31,7 +30,7 @@ export default async function HrDriftSection({ activities }: { activities: Strav
     <section className="ui-section" style={{ marginTop: 12 }} aria-labelledby="deriva-titulo">
       <div className="ui-section__head">
         <h2 id="deriva-titulo" className="ui-h2">Deriva de FC</h2>
-        <span className="ui-muted">contínuos de 70 min ou mais</span>
+        <span className="ui-muted">últimos longões contínuos</span>
       </div>
       <div className="ui-card">
         <div className="ui-list">

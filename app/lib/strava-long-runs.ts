@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { getActivityDate } from "./date-utils";
+import { isLongRun, isRaceOnly } from "./long-run-rule";
 import { isRunActivity } from "./strava-client";
 import { combineSameDayRuns, type SameDayRunInput } from "./strava-same-day-runs";
 
@@ -20,6 +21,7 @@ type ActivityLike = {
   location_city?: string | null;
   location_state?: string | null;
   start_latlng?: [number, number] | [] | null;
+  workout_type?: number | null;
 };
 
 function toSameDayRunInput(activity: ActivityLike): SameDayRunInput {
@@ -81,14 +83,6 @@ const isProduction = process.env.NODE_ENV === "production";
 const memoryCache: Record<string, ReverseGeocodeResult | null> = {};
 const GEOCODE_RATE_LIMIT_TTL_MS = 1000 * 60 * 30;
 const MIN_CONSOLIDATED_LONG_RUN_KM = 15;
-
-function normalizeText(value: string) {
-  return String(value ?? "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .trim()
-    .toLowerCase();
-}
 
 function safeNumber(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
@@ -271,11 +265,6 @@ async function resolveActivityLocation(activity: ActivityLike) {
   };
 }
 
-export function isLongRunActivityName(name?: string | null) {
-  const normalized = normalizeText(name ?? "");
-  return normalized.includes("longao");
-}
-
 export function formatLongRunPace(paceSecPerKm: number | null) {
   if (!paceSecPerKm || !Number.isFinite(paceSecPerKm)) return "-";
 
@@ -349,11 +338,12 @@ export async function getLongRunsFromActivities(
   activities: ActivityLike[]
 ): Promise<LongRunEntry[]> {
   const longRuns = await Promise.all(
-    combineSameDayRuns(activities.map(toSameDayRunInput))
+    // A prova sai antes de somar o dia: aquecimento + prova não vira longão.
+    combineSameDayRuns(activities.filter((activity) => !isRaceOnly(activity)).map(toSameDayRunInput))
       .filter(isRunActivity)
       .filter((activity) => {
         const distanceKm = safeNumber(activity.distance) / 1000;
-        return isLongRunActivityName(activity.name) || Boolean(activity.isMergedSameDayRun && distanceKm >= MIN_CONSOLIDATED_LONG_RUN_KM);
+        return isLongRun(activity) || Boolean(activity.isMergedSameDayRun && distanceKm >= MIN_CONSOLIDATED_LONG_RUN_KM);
       })
       .map(async (activity) => {
         const location = await resolveActivityLocation(activity);

@@ -498,7 +498,7 @@ export default async function LongoesPage() {
           <div>
             <h1 className="ui-title">Longões</h1>
             <p className="ui-muted">
-              {summary.totalLongRuns} {summary.totalLongRuns === 1 ? "longão" : "longões"} desde {LONG_RUN_CYCLE_START_LABEL}
+              {summary.totalLongRuns} {summary.totalLongRuns === 1 ? "longão" : "longões"} desde {LONG_RUN_CYCLE_START_LABEL} · 70 min ou mais, sem provas
             </p>
           </div>
         </header>
@@ -528,7 +528,7 @@ export default async function LongoesPage() {
                   </p>
                 </>
               ) : (
-                <p className="ui-muted">Nenhuma atividade com “Longão” no nome foi encontrada no período.</p>
+                <p className="ui-muted">Nenhum longão no período: contam as corridas de 70 min ou mais, sem as provas.</p>
               )}
             </section>
 
@@ -578,7 +578,7 @@ export default async function LongoesPage() {
             <span className="ui-muted">toque para ver detalhes e splits</span>
           </div>
           {longRuns.length === 0 ? (
-            <p className="ui-card ui-card--pad ui-muted">Nenhuma atividade com “Longão” no nome foi encontrada no período.</p>
+            <p className="ui-card ui-card--pad ui-muted">Nenhum longão no período: contam as corridas de 70 min ou mais, sem as provas.</p>
           ) : (
             <div className="ui-card ui-list">
               {longRuns.map((run, index) => {
