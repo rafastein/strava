@@ -9,6 +9,7 @@ import {
   buildRunPoints,
   computePaceZones,
   findExtremes,
+  hasIntervals,
   paceBuckets,
   projectRoute,
   segmentBarWidths,
@@ -85,4 +86,11 @@ test("zonas de pace somam o tempo em movimento", () => {
   assert.equal(zones[2].timeSec, 20);
   assert.equal(zones[2].range, "4:03–4:32");
   assert.deepEqual(computePaceZones([], [], DEFAULT_PACE_ZONES), []);
+});
+
+test("intervalado: saltos de pace entre voltas, sem contar aquecimento e volta à calma", () => {
+  const strides = [lap(3000, 1140), lap(100, 21), lap(400, 130), lap(100, 21), lap(400, 130), lap(100, 20), lap(2000, 700)];
+  assert.equal(hasIntervals(buildLapSegments(strides)), true);
+  assert.equal(hasIntervals(buildLapSegments([lap(2000, 780), lap(5000, 1250), lap(2000, 780)])), false);
+  assert.equal(hasIntervals([]), false);
 });

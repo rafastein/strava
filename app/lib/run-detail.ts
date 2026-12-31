@@ -190,6 +190,20 @@ export function buildLapSegments(laps: SegmentInput[]): Segment[] {
   return valid.map((lap, index) => toSegment(lap, String(index + 1), false));
 }
 
+/**
+ * Treino intervalado pelas voltas do relógio: o pace salta mais de 20% de uma volta para a outra
+ * pelo menos 4 vezes. Aquecimento e desaquecimento, sozinhos, dão no máximo 2 saltos.
+ */
+export function hasIntervals(laps: Segment[]) {
+  let jumps = 0;
+  for (let i = 1; i < laps.length; i += 1) {
+    const before = laps[i - 1].paceSec;
+    const after = laps[i].paceSec;
+    if (before && after && Math.max(before, after) / Math.min(before, after) > 1.2) jumps += 1;
+  }
+  return jumps >= 4;
+}
+
 export type SegmentExtremes = { fastest: number | null; slowest: number | null };
 
 export function findExtremes(segments: Segment[]): SegmentExtremes {

@@ -15,6 +15,7 @@ import {
   buildLapSegments,
   buildRunPoints,
   computePaceZones,
+  hasIntervals,
 } from "../../lib/run-detail";
 import { getValidStravaAccessToken } from "../../lib/strava-auth";
 import {
@@ -98,13 +99,16 @@ export default async function CorridaPage({ params }: { params: Promise<{ id: st
     heartrate: streams?.heartrate?.data,
     altitude: streams?.altitude?.data,
   });
+  const lapSegments = buildLapSegments(run.laps ?? []);
   const drift = computeRunDrift({
     time,
     distance: streams?.distance?.data ?? [],
     heartrate: streams?.heartrate?.data ?? [],
     altitude: streams?.altitude?.data,
   });
-  const driftReading = drift?.steady && !drift.short ? describeDrift(drift.driftPct) : null;
+  // Tiros curtos somem na média do km: nas corridas curtas, as voltas do relógio também decidem.
+  const driftApplies = Boolean(drift?.steady && !(drift.short && hasIntervals(lapSegments)));
+  const driftReading = drift && driftApplies && !drift.short ? describeDrift(drift.driftPct) : null;
   const configuredZones = athleteZones?.pace?.zones ?? [];
   const zones = computePaceZones(
     time,
@@ -112,7 +116,6 @@ export default async function CorridaPage({ params }: { params: Promise<{ id: st
     configuredZones.length ? configuredZones : DEFAULT_PACE_ZONES,
   );
   const kmSegments = buildKmSegments(run.splits_metric ?? []);
-  const lapSegments = buildLapSegments(run.laps ?? []);
 
   const startLocal = run.start_date_local ?? run.start_date;
   const isRace = run.workout_type === 1;
@@ -170,7 +173,7 @@ export default async function CorridaPage({ params }: { params: Promise<{ id: st
             <section className="ui-card ui-card--pad ui-stack" aria-labelledby="corrida-deriva">
               <div className="corrida-explorer__head">
                 <h2 id="corrida-deriva" className="ui-h2">Deriva de FC</h2>
-                {drift.steady ? (
+                {driftApplies ? (
                   <span className="ui-num" style={{ fontSize: 20, color: driftReading?.color }}>
                     {formatNumber(drift.driftPct, 1)}%
                   </span>
@@ -179,8 +182,8 @@ export default async function CorridaPage({ params }: { params: Promise<{ id: st
               <p style={{ fontSize: 14 }}>
                 {driftReading ? (
                   <><strong style={{ color: driftReading.color }}>{driftReading.label}.</strong> {driftReading.text}</>
-                ) : drift.steady ? (
-                  "Corrida curta: em esforço forte a FC sobe até o fim. Compare com provas da mesma distância, não com os longões."
+                ) : driftApplies ? (
+                  "Corrida de menos de 1 h: a referência de 5% não vale aqui. Compare com outras de mesma distância e esforço, não com os longões."
                 ) : (
                   "O ritmo variou demais, como em tiros e blocos. Aqui a deriva não mede resistência."
                 )}
