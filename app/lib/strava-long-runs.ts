@@ -337,13 +337,16 @@ export function calculateEfficiency(
 export async function getLongRunsFromActivities(
   activities: ActivityLike[]
 ): Promise<LongRunEntry[]> {
+  const longPartIds = new Set(activities.filter(isLongRun).map((activity) => activity.id));
   const longRuns = await Promise.all(
     // A prova sai antes de somar o dia: aquecimento + prova não vira longão.
     combineSameDayRuns(activities.filter((activity) => !isRaceOnly(activity)).map(toSameDayRunInput))
       .filter(isRunActivity)
       .filter((activity) => {
         const distanceKm = safeNumber(activity.distance) / 1000;
-        return isLongRun(activity) || Boolean(activity.isMergedSameDayRun && distanceKm >= MIN_CONSOLIDATED_LONG_RUN_KM);
+        if (!activity.isMergedSameDayRun) return isLongRun(activity);
+        // Duas corridas curtas, de manhã e à noite, não viram longão só porque a soma passa de 70 min.
+        return distanceKm >= MIN_CONSOLIDATED_LONG_RUN_KM || Boolean(activity.sourceActivityIds?.some((id) => longPartIds.has(id)));
       })
       .map(async (activity) => {
         const location = await resolveActivityLocation(activity);

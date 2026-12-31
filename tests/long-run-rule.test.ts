@@ -16,7 +16,7 @@ test("longão pelo nome ou por 70 min, sem as provas", () => {
   assert.equal(isRaceOnly({ name: "Corrida matinal" }), false);
 });
 
-test("aquecimento somado à prova não vira longão; treino em duas partes, sim", async () => {
+test("somas do dia: nem aquecimento + prova, nem manhã + tarde curtas; 16 km em duas partes, sim", async () => {
   const run = (id: number, name: string, day: string, km: number, minutes: number) => ({
     id, name, type: "Run", distance: km * 1000, moving_time: minutes * MIN,
     start_date: `${day}T10:00:0${id}Z`, start_date_local: `${day}T07:00:0${id}Z`, location_city: "Brasília", location_state: "DF",
@@ -26,6 +26,8 @@ test("aquecimento somado à prova não vira longão; treino em duas partes, sim"
     run(2, "Prova: Meia Maratona Chapada dos Veadeiros", "2026-08-01", 21.1, 104),
     run(3, "Corrida matinal", "2026-10-10", 8, 42),
     run(4, "Corrida matinal", "2026-10-10", 8, 42),
+    run(6, "Corrida matinal", "2026-10-24", 10, 52),
+    run(7, "Corrida da tarde", "2026-10-24", 4, 33),
     run(5, "Prova/Longão: BSB Half", "2026-07-19", 28, 148),
   ]);
   assert.deepEqual(longRuns.map((item) => item.date.slice(0, 10)), ["2026-10-10", "2026-07-19"]);
