@@ -1,8 +1,10 @@
 // Sempre renderiza na hora; só as chamadas ao Strava usam o cache de dados (lib/strava-client).
 export const revalidate = 0;
 
+import { Suspense } from "react";
 import Link from "next/link";
 import Navbar from "../components/Navbar";
+import { RaceDriftInline, loadRaceDrifts } from "../components/RaceDrift";
 import RaceManagerClient from "./RaceManagerClient";
 import { formatDayMonth, formatDuration, formatKm, formatPace, formatWeekdayLong } from "../lib/format";
 import { daysBetweenDateKeys, formatCountdown } from "../lib/home-week";
@@ -62,6 +64,7 @@ export default async function ProvasPage({ searchParams }: PageProps) {
   const countdown = daysToRace !== null ? formatCountdown(daysToRace) : null;
 
   const results = resolveSeasonResults(calendar.races, seasonActivities, athleteProfile?.prs ?? null, todayKey, season);
+  const drifts = loadRaceDrifts(results, accessToken);
   const prCount = results.filter((result) => result.isPR).length;
 
   return (
@@ -182,7 +185,14 @@ export default async function ProvasPage({ searchParams }: PageProps) {
                       <DateBlock dateKey={result.dateKey} />
                       <span className="ui-row__main">
                         <span className="ui-row__title">{result.name}</span>
-                        <span className="ui-muted" style={{ fontSize: 12 }}>{detail}</span>
+                        <span className="ui-muted" style={{ fontSize: 12 }}>
+                          {detail}
+                          {result.activityId ? (
+                            <Suspense fallback={null}>
+                              <RaceDriftInline drifts={drifts} activityId={result.activityId} />
+                            </Suspense>
+                          ) : null}
+                        </span>
                       </span>
                       <span className="ui-row__side">
                         <span className={`ui-row__value${result.isPR ? " ui-row__value--accent" : ""}`}>

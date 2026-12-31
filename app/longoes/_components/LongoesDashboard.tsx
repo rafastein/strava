@@ -25,7 +25,8 @@ import {
   getLongRunSummary,
   getLongRunsFromActivities,
 } from "../../lib/strava-long-runs";
-import HrDriftSection from "./HrDriftSection";
+import HrDriftSection from "../../components/HrDriftSection";
+import { isLongRun } from "../../lib/long-run-rule";
 import LongRunCharts from "../../components/LongRunCharts";
 import ActivitySplitsChart from "../../components/ActivitySplitsChart";
 import { getCurrentSeasonYear } from "../../lib/season";
@@ -568,7 +569,7 @@ export default async function LongoesPage() {
 
         {/* Na primeira visita calcula corrida por corrida: não segura o resto da página. */}
         <Suspense fallback={<p className="ui-card ui-card--pad ui-muted" style={{ marginTop: 24 }}>Calculando a deriva de FC…</p>}>
-          <HrDriftSection activities={activities} />
+          <HrDriftSection activities={activities.filter(isLongRun)} hint="últimos longões contínuos" />
         </Suspense>
 
         {/* ── Histórico ── */}

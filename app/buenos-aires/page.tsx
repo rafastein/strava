@@ -1,9 +1,12 @@
 // Sempre renderiza na hora; só as chamadas ao Strava usam o cache de dados (lib/strava-client).
 export const revalidate = 0;
 
+import { Suspense } from "react";
 import Link from "next/link";
 import Navbar from "../components/Navbar";
+import { RaceDriftStat, loadRaceDrifts } from "../components/RaceDrift";
 import ActivitySplitsChart from "../components/ActivitySplitsChart";
+import { getValidStravaAccessToken } from "../lib/strava-auth";
 import { getStravaActivities } from "../lib/strava-client";
 import { formatKm, formatNumber } from "../lib/format";
 import { MARATHON_CYCLE_START_DATE, MARATHON_CYCLE_END_DATE } from "../lib/race-calendar";
@@ -28,6 +31,10 @@ export default async function BuenosAiresPage() {
   });
   const archive = buildBuenosAiresArchive(activities);
   const { race, elapsedSeconds, trainingRuns, weeks } = archive;
+  const drifts = loadRaceDrifts(
+    race ? [{ activityId: race.id, timeSec: elapsedSeconds }] : [],
+    race ? await getValidStravaAccessToken() : null,
+  );
   const hasTrainingData = trainingRuns.length > 0;
   const pace = race && elapsedSeconds ? elapsedSeconds / (race.distance / 1000) : null;
   const maxWeekKm = Math.max(1, ...weeks.map((week) => week.trainingKm + week.raceKm));
@@ -69,9 +76,15 @@ export default async function BuenosAiresPage() {
                 <dl className="ui-dl">
                   <div><dt>Distância no GPS</dt><dd>{formatKm(race.distance / 1000, 2)}</dd></div>
                   <div><dt>FC média</dt><dd>{race.average_heartrate ? `${Math.round(race.average_heartrate)} bpm` : "—"}</dd></div>
+                  <Suspense fallback={null}>
+                    <RaceDriftStat drifts={drifts} activityId={race.id} />
+                  </Suspense>
                 </dl>
                 <p className="ui-muted">Tempo decorrido no Strava; o tempo oficial da organização pode ser diferente.</p>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                  <Link href={`/corrida/${race.id}`} prefetch={false} className="ui-btn ui-btn--ghost">
+                    Ver análise da corrida
+                  </Link>
                   <a href={`https://www.strava.com/activities/${race.id}`} target="_blank" rel="noopener noreferrer" className="ui-btn ui-btn--ghost">
                     Abrir no Strava
                   </a>

@@ -1,19 +1,27 @@
 import Link from "next/link";
-import { formatDayMonth, formatKm, formatNumber } from "../../lib/format";
-import { DRIFT_GOOD_PCT, describeDrift } from "../../lib/hr-drift";
-import { getHrDrifts } from "../../lib/hr-drift-cache";
-import { isLongRun } from "../../lib/long-run-rule";
-import { getValidStravaAccessToken } from "../../lib/strava-auth";
-import { isRunActivity, type StravaActivitySummary } from "../../lib/strava-client";
+import { formatDayMonth, formatKm, formatNumber } from "../lib/format";
+import { DRIFT_GOOD_PCT, describeDrift } from "../lib/hr-drift";
+import { getHrDrifts } from "../lib/hr-drift-cache";
+import { cleanRaceActivityName } from "../lib/season-results";
+import { getValidStravaAccessToken } from "../lib/strava-auth";
+import { isRunActivity, type StravaActivitySummary } from "../lib/strava-client";
 
-const MAX_RUNS = 12;
+type Props = {
+  /** Corridas já escolhidas pela página (longões, meias…). */
+  activities: StravaActivitySummary[];
+  hint: string;
+  max?: number;
+  /** Falso quando todas têm a mesma distância: sobra espaço para o nome. */
+  showDistance?: boolean;
+};
 
-export default async function HrDriftSection({ activities }: { activities: StravaActivitySummary[] }) {
+/** Lista com a deriva de cada corrida, da mais recente para a mais antiga. */
+export default async function HrDriftSection({ activities, hint, max = 12, showDistance = true }: Props) {
   const runs = activities
-    .filter((run) => isRunActivity(run) && isLongRun(run) && run.average_heartrate)
+    .filter((run) => isRunActivity(run) && run.average_heartrate)
     .filter((run) => !run.private && run.visibility !== "only_me")
     .sort((a, b) => (a.start_date < b.start_date ? 1 : -1))
-    .slice(0, MAX_RUNS);
+    .slice(0, max);
   const token = await getValidStravaAccessToken();
   if (!token || runs.length === 0) return null;
 
@@ -30,7 +38,7 @@ export default async function HrDriftSection({ activities }: { activities: Strav
     <section className="ui-section" style={{ marginTop: 12 }} aria-labelledby="deriva-titulo">
       <div className="ui-section__head">
         <h2 id="deriva-titulo" className="ui-h2">Deriva de FC</h2>
-        <span className="ui-muted">últimos longões contínuos</span>
+        <span className="ui-muted">{hint}</span>
       </div>
       <div className="ui-card">
         <div className="ui-list">
@@ -41,7 +49,8 @@ export default async function HrDriftSection({ activities }: { activities: Strav
                 <span className="deriva-row__date">{formatDayMonth((run.start_date_local ?? run.start_date).slice(0, 10))}</span>
                 <span className="deriva-row__main">
                   <span className="deriva-row__name">
-                    <strong>{formatKm(run.distance / 1000)}</strong> · {run.name}
+                    {showDistance ? <><strong>{formatKm(run.distance / 1000)}</strong> · </> : null}
+                    {cleanRaceActivityName(run.name)}
                   </span>
                   <span className="deriva-row__track" aria-hidden="true">
                     <span className="deriva-row__bar" style={{ width: `${(Math.max(0, drift.driftPct) / scaleMax) * 100}%`, background: reading.color }} />

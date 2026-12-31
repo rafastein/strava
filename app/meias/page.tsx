@@ -1,6 +1,8 @@
 // Sempre renderiza na hora; só as chamadas ao Strava usam o cache de dados (lib/strava-client).
 export const revalidate = 0;
 
+import { Suspense } from "react";
+import HrDriftSection from "../components/HrDriftSection";
 import Navbar from "../components/Navbar";
 import { getValidStravaAccessToken } from "../lib/strava-auth";
 import {
@@ -270,6 +272,10 @@ export default async function MeiasPage() {
             ) : null}
 
             <HalfMarathonComparison races={halves} />
+
+            <Suspense fallback={<p className="ui-card ui-card--pad ui-muted" style={{ marginTop: 12 }}>Calculando a deriva de FC…</p>}>
+              <HrDriftSection activities={halvesBase} hint="toque para abrir a prova" max={30} showDistance={false} />
+            </Suspense>
           </div>
         )}
       </main>
