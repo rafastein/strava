@@ -32,6 +32,8 @@ export default async function HrDriftSection({ activities, hint, max = 12, showD
   });
   if (rows.length === 0) return null;
 
+  // Só leva o ano o que é de temporada anterior à da corrida mais recente.
+  const latestYear = (rows[0].run.start_date_local ?? rows[0].run.start_date).slice(0, 4);
   const scaleMax = Math.max(10, ...rows.map(({ drift }) => drift.driftPct));
 
   return (
@@ -44,9 +46,10 @@ export default async function HrDriftSection({ activities, hint, max = 12, showD
         <div className="ui-list">
           {rows.map(({ run, drift }) => {
             const reading = describeDrift(drift.driftPct);
+            const dateKey = (run.start_date_local ?? run.start_date).slice(0, 10);
             return (
               <Link key={run.id} href={`/corrida/${run.id}`} prefetch={false} className="ui-row deriva-row">
-                <span className="deriva-row__date">{formatDayMonth((run.start_date_local ?? run.start_date).slice(0, 10))}</span>
+                <span className="deriva-row__date">{formatDayMonth(dateKey)}{dateKey.slice(0, 4) === latestYear ? "" : ` ${dateKey.slice(2, 4)}`}</span>
                 <span className="deriva-row__main">
                   <span className="deriva-row__name">
                     {showDistance ? <><strong>{formatKm(run.distance / 1000)}</strong> · </> : null}
