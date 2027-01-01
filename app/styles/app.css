@@ -1987,3 +1987,249 @@
   color: var(--ui-accent);
   opacity: 1;
 }
+
+/* ── Calendário do ano ── */
+.ano-nav {
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  align-items: center;
+}
+
+.ano-nav__year {
+  text-align: center;
+  font-family: var(--ui-font-num);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.ano-nav__btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+  font-size: 22px;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ano-nav__btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.ano-total {
+  text-align: center;
+  font-family: var(--ui-font-num);
+  font-size: 40px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.ano-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 16px 4px 12px;
+  font-size: 12px;
+  color: var(--ui-muted);
+}
+
+.ano-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ano-legend .ano-day {
+  width: 14px;
+  aspect-ratio: 1;
+}
+
+.ano-months {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ano-month {
+  padding: 12px 10px;
+}
+
+.ano-month__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ano-month__head .ui-muted {
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.ano-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.ano-weekday {
+  text-align: center;
+  font-size: 10px;
+  color: var(--ui-muted);
+}
+
+.ano-day {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ui-muted);
+  font-family: var(--ui-font-num);
+  font-size: 10px;
+}
+
+button.ano-day {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.ano-day[data-future] {
+  opacity: 0.45;
+}
+
+.ano-day[data-level="1"] {
+  background: #4a3713;
+  color: #f2f3f5;
+}
+
+.ano-day[data-level="2"] {
+  background: #86601b;
+  color: #fff;
+}
+
+.ano-day[data-level="3"] {
+  background: #c98a20;
+  color: var(--ui-on-accent);
+}
+
+.ano-day[data-level="4"] {
+  background: #ffc453;
+  color: var(--ui-on-accent);
+}
+
+.ano-day[data-today] {
+  box-shadow: inset 0 0 0 1px var(--ui-muted);
+}
+
+.ano-day[data-race] {
+  box-shadow: inset 0 0 0 2px var(--ui-blue);
+}
+
+.ano-day[aria-pressed="true"] {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+
+/* fixed, e não sticky: o overflow do body quebra o sticky. */
+.ano-detail-space {
+  height: 170px;
+}
+
+.ano-detail {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  max-width: 560px;
+  margin: 0 auto;
+  bottom: calc(var(--ui-tabbar-h) + env(safe-area-inset-bottom, 0px) + 10px);
+  z-index: 20;
+  padding: 10px 14px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface-2);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+.ano-detail__head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ano-detail__date {
+  flex: 1;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ano-run {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 24px 10px 4px;
+  border-top: 1px solid var(--ui-border-strong);
+  color: inherit;
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.ano-detail__head + .ano-run {
+  margin-top: 8px;
+}
+
+.ano-run__name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ano-run__go {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 22px;
+  color: var(--ui-muted);
+}
+
+@media (min-width: 640px) {
+  .ano-months {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .ano-month {
+    padding: 16px;
+  }
+
+  .ano-day {
+    font-size: 12px;
+  }
+}
+
+@media (min-width: 900px) {
+  .ano-months {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 900px) {
+  .ano-detail {
+    bottom: 16px;
+  }
+}

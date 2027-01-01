@@ -112,6 +112,7 @@ export default async function TreinosPage() {
       title="Treinos"
       description="Análise dos treinos e o plano da semana."
       links={[
+        { href: "/calendario", label: "Calendário do ano", description: "Todos os dias corridos, mês a mês, com as provas." },
         { href: "/longoes", label: "Longões", description: "Pace, eficiência e evolução dos treinos longos." },
         { href: "/treinos-qualidade", label: "Treinos de qualidade", description: "Intervalados, fartleks e progressivos." },
         { href: "/coros", label: "Plano COROS", description: "Treinos estruturados e calendário planejado." },

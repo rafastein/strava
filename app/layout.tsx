@@ -23,6 +23,8 @@ const spaceGrotesk = localFont({
 export const metadata: Metadata = {
   title: "Dashboard Strava · Rafael Cabral",
   description: "Análise de treinos, projeções e acompanhamento de corrida.",
+  // iPhone: abre sem a barra do Safari quando está na tela de início.
+  appleWebApp: { capable: true, title: "Corridas", statusBarStyle: "black" },
 };
 
 export const viewport: Viewport = {
