@@ -12,6 +12,7 @@ import {
   formatGap,
   formatRaceClock,
   getChicagoCycleStatus,
+  getChicagoRoad,
 } from "../app/lib/chicago";
 import { formatPace } from "../app/lib/format";
 import {
@@ -112,4 +113,19 @@ test("Chicago: metas do quadro fecham abaixo do tempo-alvo", () => {
     assert.deepEqual([formatPace(pace), formatRaceClock(finish)], expected[goal.key]);
   }
   assert.equal(paceForGoal(CHICAGO_GOAL_TIME_SEC), CHICAGO_GOAL_PACE_SEC_PER_KM);
+});
+
+test("caminho até Chicago: começa em 1º de janeiro e termina na prova", () => {
+  const start = getChicagoRoad("2027-01-01");
+  assert.ok(start);
+  assert.equal(start.progress, 0);
+  assert.deepEqual(start.segments.map((segment) => segment.id), ["base", "specific", "taper"]);
+  assert.ok(Math.abs(start.segments.reduce((sum, segment) => sum + segment.share, 0) - 1) < 1e-9);
+
+  // No primeiro dia do ciclo, o marcador está no fim do trecho de base.
+  const cycle = getChicagoRoad("2027-06-07");
+  assert.ok(Math.abs((cycle?.progress ?? 0) - start.segments[0].share) < 1e-9);
+  assert.equal(getChicagoRoad("2027-10-10")?.progress, 1);
+  assert.equal(getChicagoRoad("2026-12-01")?.progress, 0);
+  assert.equal(getChicagoRoad("2028-01-01")?.progress, 1);
 });

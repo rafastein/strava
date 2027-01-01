@@ -5,11 +5,13 @@ import Link from "next/link";
 import { after } from "next/server";
 import { syncCorosIfStale } from "./lib/coros-sync";
 import Navbar from "./components/Navbar";
+import RoadToChicagoCard from "./components/RoadToChicagoCard";
 import RevalidateButton from "./components/RevalidateButton";
 import TodayWorkoutCard from "./components/TodayWorkoutCard";
 import WeekDayBars from "./components/WeekDayBars";
 import WeeklyComparisonChart from "./components/WeeklyComparisonChart";
 import WeeklyVolumeCard from "./components/WeeklyVolumeCard";
+import { CHICAGO_RACE_DATE_KEY } from "./lib/chicago";
 import {
   formatDayMonth,
   formatDuration,
@@ -216,10 +218,13 @@ export default async function Home() {
           </section>
         ) : null}
 
+        {/* ── Meta da temporada ── */}
+        <RoadToChicagoCard todayKey={todayKey} />
+
         <div className="hoje-grid">
           <div className="hoje-col">
             {/* ── Próxima prova ── */}
-            {nextRace && countdown ? (
+            {nextRace?.dateKey === CHICAGO_RACE_DATE_KEY ? null : nextRace && countdown ? (
               <section className="ui-card ui-card--pad ui-stack" aria-label="Próxima prova">
                 <div className="ui-section__head" style={{ padding: 0, alignItems: "center" }}>
                   <p className="ui-label-accent">Próxima prova</p>

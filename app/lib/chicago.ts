@@ -95,6 +95,33 @@ export function getChicagoCycleStatus(todayKey: string): ChicagoCycleStatus | nu
   };
 }
 
+/** O caminho até Chicago começa com a temporada de 2027. */
+export const CHICAGO_ROAD_START_KEY = "2027-01-01";
+
+export type ChicagoRoad = {
+  /** Fração do caminho já percorrida (0–1). */
+  progress: number;
+  /** Trechos em ordem, com a fração de cada um. */
+  segments: Array<{ id: "base" | "specific" | "taper"; label: string; share: number }>;
+};
+
+/** Caminho do início da temporada até a prova, dividido nas três fases. */
+export function getChicagoRoad(todayKey: string): ChicagoRoad | null {
+  const total = daysBetween(CHICAGO_ROAD_START_KEY, CHICAGO_RACE_DATE_KEY);
+  const done = daysBetween(CHICAGO_ROAD_START_KEY, todayKey);
+  const toCycle = daysBetween(CHICAGO_ROAD_START_KEY, CHICAGO_CYCLE_START_KEY);
+  const toTaper = daysBetween(CHICAGO_ROAD_START_KEY, CHICAGO_TAPER_START_KEY);
+  if (total === null || done === null || toCycle === null || toTaper === null) return null;
+  return {
+    progress: Math.min(1, Math.max(0, done / total)),
+    segments: [
+      { id: "base", label: PHASE_LABELS.base, share: toCycle / total },
+      { id: "specific", label: PHASE_LABELS.specific, share: (toTaper - toCycle) / total },
+      { id: "taper", label: PHASE_LABELS.taper, share: (total - toTaper) / total },
+    ],
+  };
+}
+
 /** Metas para o quadro de passagens; a meta oficial do ciclo continua sub-3:30. */
 export const CHICAGO_PACE_GOALS = [
   { key: "sub300", label: "sub-3:00", goalTimeSec: 3 * 3600 },
