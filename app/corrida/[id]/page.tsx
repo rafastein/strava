@@ -19,6 +19,7 @@ import {
   computePaceZones,
   hasIntervals,
 } from "../../lib/run-detail";
+import { getRunWeather } from "../../lib/run-weather-cache";
 import { getValidStravaAccessToken } from "../../lib/strava-auth";
 import {
   getStravaActivityStreams,
@@ -29,6 +30,7 @@ import {
 import RunExplorer from "./_components/RunExplorer";
 import IntervalGradeCard from "./_components/IntervalGradeCard";
 import SegmentsCard from "./_components/SegmentsCard";
+import WeatherCard from "./_components/WeatherCard";
 
 export const metadata: Metadata = {
   title: "Corrida · Rafael Cabral",
@@ -85,7 +87,7 @@ export default async function CorridaPage({ params }: { params: Promise<{ id: st
   }
 
   const startLocal = run.start_date_local ?? run.start_date;
-  const [streams, athleteZones, planned] = await Promise.all([
+  const [streams, athleteZones, planned, weather] = await Promise.all([
     getStravaActivityStreams(
       activityId,
       ["time", "distance", "latlng", "heartrate", "altitude", "velocity_smooth"],
@@ -95,6 +97,12 @@ export default async function CorridaPage({ params }: { params: Promise<{ id: st
     getStravaAthleteZones(token),
     // Sem a prescrição a página só perde a nota dos tiros.
     getStructuredPlannedWorkout(startLocal.slice(0, 10)).catch(() => null),
+    getRunWeather({
+      id: activityId,
+      latlng: run.start_latlng,
+      startDate: run.start_date,
+      durationSec: run.elapsed_time || run.moving_time,
+    }),
   ]);
 
   const time = streams?.time?.data ?? [];
@@ -209,6 +217,14 @@ export default async function CorridaPage({ params }: { params: Promise<{ id: st
                 {driftReading ? " Abaixo de 5% é a referência de boa resistência." : ""}
               </p>
             </section>
+          ) : null}
+
+          {weather && run.distance > 0 ? (
+            <WeatherCard
+              weather={weather}
+              paceSec={mainTime / (run.distance / 1000)}
+              intervals={hasIntervals(lapSegments)}
+            />
           ) : null}
 
           {kmSegments.length ? <SegmentsCard km={kmSegments} laps={lapSegments} /> : null}

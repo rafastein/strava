@@ -244,6 +244,8 @@ export type StravaRunDetail = StravaActivitySummary & {
   splits_metric?: (StravaSplit & { elevation_difference?: number | null })[];
   laps?: StravaLap[];
   gear?: { id: string; name?: string; distance?: number } | null;
+  /** Ponto de partida: só para uso no servidor, nunca mandar para a página. */
+  start_latlng?: number[] | null;
   /** Passos por minuto de uma perna só: dobrar para mostrar. */
   average_cadence?: number | null;
   average_watts?: number | null;
