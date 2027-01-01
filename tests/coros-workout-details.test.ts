@@ -145,3 +145,24 @@ test("sincronização grava os treinos com as etapas; falha no detalhe não derr
   assert.equal(saved[0].type, "fartlek");
   assert.equal(saved[1].steps.length, 0);
 });
+
+test("treino já feito chega sem etapas do COROS: ficam as que estavam guardadas", async () => {
+  const schedule = ["Training Schedule", "========================", "", "2026-11-19", "19/11 Qui - Corrida Fartlek 8,90 - 11,33 Km", "Plan ID: 7", "idInPlan: 333", "Distance: 9.97 km"].join("\n");
+  const store = new Map<string, StructuredPlannedWorkout>();
+  const run = (details: string) =>
+    syncCorosSchedule("2026-11-19", {
+      callTool: async (name) => (name === "queryTrainingSchedule" ? schedule : details),
+      save: async (workout) => store.set(workout.date, workout),
+      listSaved: async () =>
+        [...store].map(([date, data]) => ({ date, data, key: date, source: "redis" as const, sourceLabel: "", redisConfigured: true })),
+      remove: async (date) => store.delete(date),
+    });
+
+  await run(PLAN_DETAILS);
+  for (let i = 0; i < 2; i += 1) {
+    const result = await run("Training Plan Detail\nDay 865 - 2026-11-19\nRest day");
+    assert.equal(result.detailed, 0);
+    assert.equal(store.get("2026-11-19")?.steps.length, 3);
+    assert.equal(store.get("2026-11-19")?.route, "Ligeira inclinacao");
+  }
+});

@@ -1902,3 +1902,88 @@
 .projecao-how p {
   margin-top: 8px;
 }
+
+/* ── Corrida: cada tiro contra a faixa prescrita ── */
+.tiros-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  font-size: 14px;
+}
+
+.tiros-list {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tiros-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 42px 74px;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  font-size: 14px;
+}
+
+.tiros-row[data-wide] {
+  grid-template-columns: 74px minmax(0, 1fr) 42px 74px;
+  min-height: 40px;
+}
+
+.tiros-row__label small {
+  display: block;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.tiros-row__track {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.tiros-row__band {
+  position: absolute;
+  inset: 0 33.33%;
+  background: var(--ui-good);
+  opacity: 0.4;
+}
+
+.tiros-row__dot {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+  transform: translate(-50%, -50%);
+}
+
+.tiros-row__dot[data-status="dentro"] {
+  background: var(--ui-good);
+}
+
+.tiros-row__dot[data-status="rapido"],
+.tiros-row__dot[data-status="lento"] {
+  background: var(--ui-accent);
+}
+
+.tiros-row__pace,
+.tiros-row__verdict {
+  text-align: right;
+}
+
+.tiros-row__verdict {
+  font-size: 12px;
+  white-space: nowrap;
+  opacity: 0.75;
+}
+
+.tiros-row__verdict[data-status="rapido"],
+.tiros-row__verdict[data-status="lento"] {
+  color: var(--ui-accent);
+  opacity: 1;
+}

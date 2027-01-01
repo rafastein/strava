@@ -8,6 +8,8 @@ import Navbar from "../../components/Navbar";
 import { KNOWN_GEAR_NAME_FALLBACKS, getShoeMaxKm } from "../../lib/equipment-recommendation";
 import { formatDuration, formatKm, formatLongDate, formatNumber, formatPace, formatPaceFromDistance } from "../../lib/format";
 import { computeRunDrift, describeDrift } from "../../lib/hr-drift";
+import { gradeIntervals } from "../../lib/interval-grade";
+import { getStructuredPlannedWorkout } from "../../lib/planned-workout";
 import { parseActivityId } from "../../lib/rate-limit";
 import {
   DEFAULT_PACE_ZONES,
@@ -25,6 +27,7 @@ import {
   isRunActivity,
 } from "../../lib/strava-client";
 import RunExplorer from "./_components/RunExplorer";
+import IntervalGradeCard from "./_components/IntervalGradeCard";
 import SegmentsCard from "./_components/SegmentsCard";
 
 export const metadata: Metadata = {
@@ -81,7 +84,8 @@ export default async function CorridaPage({ params }: { params: Promise<{ id: st
     );
   }
 
-  const [streams, athleteZones] = await Promise.all([
+  const startLocal = run.start_date_local ?? run.start_date;
+  const [streams, athleteZones, planned] = await Promise.all([
     getStravaActivityStreams(
       activityId,
       ["time", "distance", "latlng", "heartrate", "altitude", "velocity_smooth"],
@@ -89,6 +93,8 @@ export default async function CorridaPage({ params }: { params: Promise<{ id: st
       "high",
     ),
     getStravaAthleteZones(token),
+    // Sem a prescrição a página só perde a nota dos tiros.
+    getStructuredPlannedWorkout(startLocal.slice(0, 10)).catch(() => null),
   ]);
 
   const time = streams?.time?.data ?? [];
@@ -99,6 +105,7 @@ export default async function CorridaPage({ params }: { params: Promise<{ id: st
     heartrate: streams?.heartrate?.data,
     altitude: streams?.altitude?.data,
   });
+  const grade = planned?.data ? gradeIntervals(planned.data.steps, run.laps ?? []) : null;
   const lapSegments = buildLapSegments(run.laps ?? []);
   const drift = computeRunDrift({
     time,
@@ -117,7 +124,6 @@ export default async function CorridaPage({ params }: { params: Promise<{ id: st
   );
   const kmSegments = buildKmSegments(run.splits_metric ?? []);
 
-  const startLocal = run.start_date_local ?? run.start_date;
   const isRace = run.workout_type === 1;
   const place = run.location_city ?? null;
   // Em prova vale o tempo de relógio, como no resultado oficial.
@@ -168,6 +174,8 @@ export default async function CorridaPage({ params }: { params: Promise<{ id: st
           </section>
 
           {points.length ? <RunExplorer points={points} /> : null}
+
+          {grade ? <IntervalGradeCard grade={grade} /> : null}
 
           {drift ? (
             <section className="ui-card ui-card--pad ui-stack" aria-labelledby="corrida-deriva">

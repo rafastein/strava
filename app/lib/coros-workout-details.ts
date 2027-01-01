@@ -64,11 +64,15 @@ export function parseStepLine(line: string, insideRepeat = false): PlannedWorkou
   const text = line.replace(/^\s*(?:\d+\.|-|•)\s*/, "").trim();
   if (!text) return null;
 
-  const [head] = text.split(/\s+-\s+intensidade/i);
+  const [head] = text.split(/\s+-\s+(?:intensidade|pace)\b/i);
   const zoneMatch = /intensidade\s+z\s*(\d)/i.exec(text);
   const zone = zoneMatch ? Number(zoneMatch[1]) : null;
   const zoneLabel = /intensidade\s+z\s*\d\s*-\s*([^(]+?)\s*(?:\(|$)/i.exec(text)?.[1]?.trim() ?? null;
-  const pace = /pace:\s*(\d{1,2}:\d{2})\s*a\s*(\d{1,2}:\d{2})/i.exec(text);
+  // "(Pace: 04:03 a 04:32 min/km | ...)", "Pace  (05:30 a 05:45 min/km)" ou só "(05:44 a 07:22 min/km)".
+  const pace =
+    /pace:\s*(\d{1,2}:\d{2})\s*a\s*(\d{1,2}:\d{2})/i.exec(text) ??
+    /\(\s*(\d{1,2}:\d{2})\s*a\s*(\d{1,2}:\d{2})\s*min\/km/i.exec(text);
+  const uphill = /\bsubida\b/i.test(text);
 
   const verbAndAmount = /^(.+?)\s+por\s+(.+)$/i.exec(head.trim());
   const verb = verbAndAmount?.[1] ?? head.trim();
@@ -82,6 +86,7 @@ export function parseStepLine(line: string, insideRepeat = false): PlannedWorkou
     intensity: zone !== null ? `Z${zone}${zoneLabel ? ` ${zoneLabel.toLowerCase()}` : ""}` : null,
     target: pace ? `${pace[1]}–${pace[2]}/km` : null,
     kind: stepKind(verb, zone, insideRepeat),
+    ...(uphill ? { uphill: true } : {}),
   };
 }
 

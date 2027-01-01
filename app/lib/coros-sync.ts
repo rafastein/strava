@@ -177,6 +177,29 @@ export function applyCourseDetail(workout: StructuredPlannedWorkout, course: Cor
   };
 }
 
+/**
+ * O COROS só devolve as etapas de treinos ainda não feitos: depois de concluído, o dia vem como descanso.
+ * Quando o detalhe não vem, vale o que já estava guardado do mesmo treino.
+ */
+export function keepSavedDetail(
+  workout: StructuredPlannedWorkout,
+  previous: StructuredPlannedWorkout | null | undefined,
+): StructuredPlannedWorkout {
+  if (!previous || previous.source !== "coros") return workout;
+  if (previous.date !== workout.date || previous.title !== workout.title) return workout;
+
+  const course = (previous.raw as { corosCourse?: { name?: unknown; description?: unknown } } | undefined)?.corosCourse;
+  if (typeof course?.description === "string" && course.description.trim()) {
+    return applyCourseDetail(workout, {
+      date: workout.date,
+      name: String(course.name ?? workout.title),
+      description: course.description,
+    });
+  }
+  if (!previous.steps.length) return workout;
+  return { ...workout, steps: previous.steps, description: previous.description, route: previous.route };
+}
+
 /** A resposta tem cara de agenda do COROS? Sem isso, nada é apagado. */
 export function looksLikeCorosSchedule(text: string) {
   return /training schedule/i.test(text);
@@ -207,15 +230,18 @@ export async function syncCorosSchedule(todayKey: string, deps: CorosSyncDeps) {
   const newDates = new Set(workouts.map((workout) => workout.date));
 
   const { courses, errors: detailErrors } = await loadCourseDetails(workouts, range, deps.callTool);
+  const savedBefore = await deps.listSaved();
+  const previousByDate = new Map(savedBefore.map((result) => [result.date, result.data]));
   let detailed = 0;
   for (const workout of workouts) {
     const course = findCourseForWorkout(courses, workout.date, workout.title);
     if (course) detailed += 1;
-    await deps.save(applyCourseDetail(workout, course));
+    const next = applyCourseDetail(workout, course);
+    await deps.save(course ? next : keepSavedDetail(next, previousByDate.get(workout.date)));
   }
 
   // Treino apagado ou movido no COROS: some daqui também. Só mexe no que veio do COROS, dentro da janela.
-  const stale = (await deps.listSaved()).filter(
+  const stale = savedBefore.filter(
     (result) =>
       result.data?.source === "coros" &&
       result.date >= range.start &&

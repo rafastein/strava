@@ -26,6 +26,8 @@ export type PlannedWorkoutStep = {
   intensity?: string | null;
   target?: string | null;
   kind?: "aquecimento" | "bloco" | "recuperacao" | "desaquecimento" | "outro";
+  /** Tiro em subida: o pace pedido não serve de régua. */
+  uphill?: boolean;
   /** Etapas de um bloco repetido ("Repetir 3x"): o bloco tem `repeat` e as etapas ficam aqui. */
   children?: PlannedWorkoutStep[];
 };
@@ -242,6 +244,7 @@ function normalizeStep(rawStep: unknown): PlannedWorkoutStep | null {
     intensity: typeof step.intensity === "string" ? step.intensity : null,
     target: typeof step.target === "string" ? step.target : null,
     kind: allowedKinds.has(kind ?? "") ? kind : "outro",
+    ...(step.uphill === true ? { uphill: true } : {}),
     ...(Array.isArray(step.children)
       ? { children: step.children.map(normalizeStep).filter((child): child is PlannedWorkoutStep => Boolean(child)) }
       : {}),
