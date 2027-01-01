@@ -10,13 +10,14 @@ function heatText(weather: RunWeather, paceSec: number, intervals: boolean) {
   if (impact.extreme) return <><strong>Calor extremo.</strong> Nessa combinação de calor e umidade, o pace não serve de referência.</>;
   if (impact.maxPct <= 0.5) return <><strong>Clima a favor.</strong> Não pesou no pace.</>;
 
+  const verdict = impact.minPct >= 3 ? "Calor e umidade pesaram." : "Calor e umidade pesaram pouco.";
   const factor = intervals ? 0.5 : 1;
   const range = `${pct(impact.minPct * factor)} a ${pct(impact.maxPct * factor)}%`;
-  if (intervals) return <><strong>O calor pesou.</strong> Em tiros, costuma custar de {range} no pace.</>;
+  if (intervals) return <><strong>{verdict}</strong> Em tiros, costuma custar de {range} no pace.</>;
   const cool = coolDayPace(paceSec, impact);
   return (
     <>
-      <strong>{impact.minPct >= 3 ? "O calor pesou." : "O calor pesou um pouco."}</strong> Costuma custar de {range} no pace:
+      <strong>{verdict}</strong> Costuma custar de {range} no pace:
       {" "}{formatPace(paceSec)} aqui equivale a {pace(cool.fastSec)}–{pace(cool.slowSec)} num dia fresco.
     </>
   );
