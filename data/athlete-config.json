@@ -1,7 +1,7 @@
 {
-  "hrMax": 184,
+  "hrMax": 190,
   "hrRest": 54,
-  "lactateThreshold": 165,
+  "lactateThreshold": 171,
   "hrZones": [
     {
       "name": "Recuperação",

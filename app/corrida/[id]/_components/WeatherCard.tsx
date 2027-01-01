@@ -28,7 +28,6 @@ export default function WeatherCard({ weather, paceSec, intervals }: { weather: 
   const start = Math.round(weather.startTempC);
   const end = Math.round(weather.endTempC);
   const stats = [
-    { label: "sensação", value: weather.feelsC === null ? null : `${formatNumber(weather.feelsC)} °C` },
     { label: "umidade", value: weather.humidityPct === null ? null : `${formatNumber(weather.humidityPct)}%` },
     { label: "vento", value: weather.windKmh === null ? null : `${formatNumber(weather.windKmh)} km/h` },
   ].filter((stat) => stat.value !== null);
@@ -42,7 +41,12 @@ export default function WeatherCard({ weather, paceSec, intervals }: { weather: 
     <section className="ui-card ui-card--pad ui-stack" aria-labelledby="corrida-clima">
       <div className="corrida-explorer__head">
         <h2 id="corrida-clima" className="ui-h2">Clima</h2>
-        <span className="ui-num" style={{ fontSize: 20 }}>{formatNumber(weather.tempC)} °C</span>
+        <span style={{ textAlign: "right" }}>
+          <span className="ui-num" style={{ fontSize: 20 }}>{formatNumber(weather.tempC)} °C</span>
+          {weather.feelsC === null ? null : (
+            <span className="ui-muted" style={{ display: "block", fontSize: 13 }}>sensação {formatNumber(weather.feelsC)} °C</span>
+          )}
+        </span>
       </div>
       {summary ? <p className="ui-muted" style={{ fontSize: 14 }}>{summary}</p> : null}
       <p style={{ fontSize: 14 }}>{heatText(weather, paceSec, intervals)}</p>
