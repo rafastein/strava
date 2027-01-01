@@ -95,8 +95,8 @@ export function getChicagoCycleStatus(todayKey: string): ChicagoCycleStatus | nu
   };
 }
 
-/** O caminho até Chicago começa com a temporada de 2027. */
-export const CHICAGO_ROAD_START_KEY = "2027-01-01";
+/** O caminho até Chicago começa no dia do sorteio. */
+export const CHICAGO_ROAD_START_KEY = "2026-12-08";
 
 export type ChicagoRoad = {
   /** Fração do caminho já percorrida (0–1). */
@@ -105,7 +105,7 @@ export type ChicagoRoad = {
   segments: Array<{ id: "base" | "specific" | "taper"; label: string; share: number }>;
 };
 
-/** Caminho do início da temporada até a prova, dividido nas três fases. */
+/** Caminho do sorteio até a prova, dividido nas três fases. */
 export function getChicagoRoad(todayKey: string): ChicagoRoad | null {
   const total = daysBetween(CHICAGO_ROAD_START_KEY, CHICAGO_RACE_DATE_KEY);
   const done = daysBetween(CHICAGO_ROAD_START_KEY, todayKey);

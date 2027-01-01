@@ -115,8 +115,8 @@ test("Chicago: metas do quadro fecham abaixo do tempo-alvo", () => {
   assert.equal(paceForGoal(CHICAGO_GOAL_TIME_SEC), CHICAGO_GOAL_PACE_SEC_PER_KM);
 });
 
-test("caminho até Chicago: começa em 1º de janeiro e termina na prova", () => {
-  const start = getChicagoRoad("2027-01-01");
+test("caminho até Chicago: começa no dia do sorteio e termina na prova", () => {
+  const start = getChicagoRoad("2026-12-08");
   assert.ok(start);
   assert.equal(start.progress, 0);
   assert.deepEqual(start.segments.map((segment) => segment.id), ["base", "specific", "taper"]);
@@ -127,5 +127,6 @@ test("caminho até Chicago: começa em 1º de janeiro e termina na prova", () =>
   assert.ok(Math.abs((cycle?.progress ?? 0) - start.segments[0].share) < 1e-9);
   assert.equal(getChicagoRoad("2027-10-10")?.progress, 1);
   assert.equal(getChicagoRoad("2026-12-01")?.progress, 0);
+  assert.equal(getChicagoRoad("2027-01-01")?.progress, 24 / 306);
   assert.equal(getChicagoRoad("2028-01-01")?.progress, 1);
 });

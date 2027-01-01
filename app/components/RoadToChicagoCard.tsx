@@ -3,6 +3,7 @@ import {
   CHICAGO_CYCLE_START_KEY,
   CHICAGO_CYCLE_WEEKS,
   CHICAGO_GOAL,
+  CHICAGO_ROAD_START_KEY,
   getChicagoCycleStatus,
   getChicagoRoad,
   type ChicagoCycleStatus,
@@ -13,7 +14,7 @@ import { formatCountdown } from "../lib/home-week";
 function phaseText(status: ChicagoCycleStatus) {
   if (status.phase === "race-day") return "É hoje. Boa prova!";
   if (status.phase === "base") {
-    return `Ciclo específico de ${CHICAGO_CYCLE_WEEKS} semanas a partir de ${formatDayMonth(CHICAGO_CYCLE_START_KEY)}.`;
+    return `Sorteado em ${formatDayMonth(CHICAGO_ROAD_START_KEY)}. Ciclo específico de ${CHICAGO_CYCLE_WEEKS} semanas a partir de ${formatDayMonth(CHICAGO_CYCLE_START_KEY)}.`;
   }
   return `Semana ${status.cycleWeek} de ${CHICAGO_CYCLE_WEEKS} do ciclo específico.`;
 }
